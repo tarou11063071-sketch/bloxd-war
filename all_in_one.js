@@ -1,0 +1,5833 @@
+// ============================================================================
+// Bloxd.io World Code : MODERN WARFARE（フロントライン・コンクエスト・チームデスマッチ）
+//
+// 使い方 : World Code（F8）にこのファイルを貼り付け、CFG.admins に自分の名前を入れて保存。
+//          戦場の中心にしたい地面に立ち、チャットで !buildwar here を2回入力すると建築する。
+//          2人以上集まると、ロビーの投票で決まったモードで試合が始まる。
+//          前の版で建てた戦場があるときは、!buildwar を2回入力すると、同じ場所に広い新しい戦場を建て直す。
+// 兵器   : jet_fighter.js を、このファイルの「下」にまるごと貼り付けると、戦闘機・攻撃機・輸送機・戦車が使える。
+// 選択   : ロビーのNPCか、Bキーのショップで、兵科・モード投票・称号などを選ぶ
+// 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
+//          爆発や採掘で壊れた戦場は自動で直り、試合が終わると全部元どおりになる
+// 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !warhelp 一覧
+// 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !warstart すぐ開始   !warend 試合を終える
+// ============================================================================
+;(() => {
+// ============================================================================
+// 1. 設定
+// ============================================================================
+const CFG = {
+	mode: "frontline", // だれも投票しなかったときのモード（frontline / conquest / deathmatch）
+
+	// --- 管理者 ---
+	admins: ["YourName"], // !buildwar などを使えるプレイヤー名
+	ownerIsAdmin: true, // ワールドの所有者は、名前を書かなくても管理者として扱う
+
+	// --- 試合 ---
+	minPlayers: 2,
+	lobbySec: 20,
+	matchSec: 12 * 60,
+	resultSec: 10,
+	emptyTeamSec: 20, // 片方のチームが全員抜けてから、この秒数で試合を終える
+	initialTickets: 300, // コンクエスト
+	deathmatchTickets: 75, // チームデスマッチ
+	killTickets: 1, // 1キルで減る、倒された側のチケット
+	bleedSec: 2, // 拠点の過半数を持つチームが、この秒数ごとに相手のチケットを減らす
+	bleedByFlags: { 2: 1, 3: 2 }, // 持っている拠点の数 -> 減らす枚数
+
+	// --- フロントライン（Bloxd.io 公式の Frontline を参考にした、拠点を持ち続けるほど有利になるモード） ---
+	frontline: {
+		tickets: 300,
+		bleedSec: 4, // 拠点を持っているチームが、この秒数ごとに相手のチケットを減らす
+		bleedByFlags: { 1: 1, 2: 2, 3: 3 }, // 持っている拠点の数 -> 減らす枚数。1つだけでも減らせる
+		respawnSec: 5,
+		rallySec: 20, // 拠点を占領したチームは、この秒数だけ復活が早くなる（ラリー）
+		rallyRespawnSec: 2,
+	},
+
+	// --- 復活 ---
+	respawnSec: 3, // フロントライン以外のモード
+	spawnShieldSec: 3, // 復活直後の無敵時間。自分から攻撃すると切れる
+
+	// --- 拠点 ---
+	captureHeight: 8, // 旗の足元から上下これ以内にいれば、拠点の中とみなす
+	captureRate: 10, // 人数差1人につき、1秒で動くゲージの量（100で占領）
+
+	// --- コイン ---
+	coins: { kill: 10, capture: 20, vehicle: 30, heal: 2, win: 50, join: 10 },
+
+	// --- 衛生兵のスキル ---
+	heal: { radius: 5, amount: 40, cooldownSec: 15 },
+
+	// --- 兵器の出撃枠（jet は、ステルス戦闘機と対地攻撃機の合計） ---
+	jet: { maxPerTeam: 2, lostCooldownSec: 60, runwayOnly: true },
+	transport: { maxPerTeam: 1, lostCooldownSec: 60 },
+	tank: { maxPerTeam: 3, lostCooldownSec: 60 },
+
+	// --- ブロックの設置と破壊 ---
+	blocks: {
+		playersCanBuild: true, // 試合中に、プレイヤーがブロックを置いたり壊したりできるか
+		blastBreaks: true, // 爆弾・砲弾・手りゅう弾などの爆発で、戦場のブロックが壊れるか
+		maxChanged: 12000, // 元の戦場から変わったブロックの上限
+		tankCrushes: ["Sandstone", "Crate", "Log", "Leaves", "Planks", "Glass", "Ladder"], // 戦車が踏みつぶせるブロック。名前にこの言葉を含む物
+	},
+
+	// --- 戦場の自動修復（試合が終わると、置いたブロックも含めて全部元に戻る） ---
+	repair: {
+		blastSec: 45, // 爆発で壊れた所が直り始めるまでの秒数。0 なら試合の終わりまで直さない
+		dugSec: 240, // プレイヤーが掘った所（塹壕など）が埋まり始めるまでの秒数。近くに人がいる間は埋まらない
+		dugKeepRange: 7, // 掘った所を埋めずに待つ、人との距離
+		blocksPerTick: 20, // 試合中に1tickで直す数
+		finalBlocksPerTick: 400, // 試合のあとに1tickで直す数
+	},
+	supplyRange: 8, // 補給NPCからこの距離までなら、物資を買える
+
+	// --- 戦闘区域 ---
+	outOfAreaSec: 10, // 戦闘区域の外に出たとき、自陣へ戻されるまでの秒数
+	jetAreaMargin: 80, // 戦闘機は、戦場の端からこの距離まで外に出てよい
+
+	// --- 建築の速さ ---
+	build: { rectsPerTick: 12, blocksPerTick: 15000 },
+
+	// --- 戦場の座標 ---
+	// origin のほかは、すべて origin からのずれ（ブロック）。origin の y が地面のブロックの高さになる。
+	// 変えたあとは !buildwar で建て直す。!buildwar here なら、足元の地面を中心にする
+	// 西が赤（x が小さい側）、東が青。青の基地は、赤の基地を左右反対にした形で自動的に作られる
+	// 3つの拠点は、A と C が左右、B が手前になる三角形に並べる
+	map: {
+		origin: [0, 0, 0],
+		halfX: 140,
+		halfZ: 95,
+		digDepth: 7, // 地面の下に敷く土と石の厚さ。いちばん下の1段は壊せない
+		clearHeight: 34, // 地面からこの高さまでを、建築の前に空にする。ブロックを置けるのもここまで
+		lobby: { y: 45, half: 13 },
+		// pos 旗の位置、radius 占領できる範囲の半径、spawns その拠点から復活するときの場所
+		flags: [
+			{ id: "A", name: "市街地廃墟", pos: [-58, 0, -48], radius: 12, spawns: { red: [[-72, 0, -60], [-72, 0, -36]], blue: [[-44, 0, -60], [-44, 0, -36]] } },
+			{ id: "B", name: "中央司令基地", pos: [0, 0, 44], radius: 12, spawns: { red: [[-24, 0, 53], [-24, 0, 35]], blue: [[24, 0, 35], [24, 0, 53]] } },
+			{ id: "C", name: "丘陵通信基地", pos: [58, 6, -48], radius: 12, spawns: { red: [[44, 6, -45], [44, 6, -51]], blue: [[72, 6, -51], [72, 6, -45]] } },
+		],
+		flagNpc: [7, 0, 7], // 占領した拠点で物資を売るNPCの位置。旗からのずれ
+		// 赤の基地。青は自動で反対側になる
+		base: {
+			front: -114, // 基地の正面の壁
+			spawns: [[-133, 0, -4], [-133, 0, 0], [-133, 0, 4], [-130, 0, -4], [-130, 0, 0], [-130, 0, 4]],
+			supplyNpc: [-126, 1, -6],
+			jetNpc: [-131, 1, 37],
+			jetPad: [-128, 0, 45], // 戦闘機が現れる場所。ここから敵陣の方向へ離陸する
+			transportPad: [-111, 0, 45], // 輸送機は、滑走路の先で仲間を待つ
+			runway: { x1: -138, x2: -104, z1: 40, z2: 49 },
+			tankNpc: [-131, 0, -16],
+			tankPads: [[-124, 0, -22], [-133, 0, -22], [-128, 0, -30]], // 先頭から順に、空いている所へ戦車が現れる
+			motorPool: { x1: -137, x2: -120, z1: -34, z2: -18 },
+			// ブロックを置くことも壊すこともできない範囲。復活する建物、滑走路、車両エリアと出口
+			safe: [{ x1: -139, x2: -122, z1: -12, z2: 12 }, { x1: -139, x2: -103, z1: 35, z2: 51 }, { x1: -139, x2: -113, z1: -36, z2: -14 }],
+		},
+	},
+}
+
+const TEAMS = {
+	red: { name: "赤チーム", short: "赤", color: "#ff6b6b", nameColour: "red", tagColor: "rgba(120, 20, 20, 0.75)", wool: "Red Wool", side: 1 },
+	blue: { name: "青チーム", short: "青", color: "#6bb0ff", nameColour: "blue", tagColor: "rgba(20, 50, 120, 0.75)", wool: "Blue Wool", side: -1 },
+}
+const NEUTRAL = { short: "中立", color: "#e8e8e8", wool: "White Wool" }
+const enemyOf = (team) => (team === "red" ? "blue" : "red")
+
+// 防具のスロットは 46 から順に、頭・胴・手・脚・足
+const ARMOR_PARTS = ["Helmet", "Chestplate", "Gauntlets", "Leggings", "Boots"]
+const ARMOR_SLOT = 46
+const IRON_ARMOR = () => "Iron"
+const LIGHT_ARMOR = (team) => (team === "red" ? "Red Wood" : "Blue Wood")
+
+// 兵科。items は先頭からスロットに入る [アイテム, 個数]
+const CLASSES = {
+	assault: {
+		name: "突撃兵", icon: "Frag Grenade", armor: IRON_ARMOR,
+		desc: "AK-47、手りゅう弾2、食料4、スコップ、鉄防具。前線と拠点占領の主力",
+		items: [["AK-47|RequiresAmmo"], ["Frag Grenade", 2], ["Steak", 4], ["Iron Spade"], ["Ammo", 64]],
+	},
+	engineer: {
+		name: "工兵", icon: "RPG", armor: IRON_ARMOR,
+		desc: "MP40、RPG 4発、石ブロック32、スコップとつるはし、鉄防具。兵器の撃破と陣地づくり担当",
+		items: [["MP40|RequiresAmmo"], ["RPG", 4], ["Stone", 32], ["Iron Spade"], ["Iron Pickaxe"], ["Ammo", 64]],
+	},
+	sniper: {
+		name: "狙撃兵", icon: "fa-solid fa-crosshairs", armor: LIGHT_ARMOR,
+		desc: "AWP、M1911、食料3、スコップ、軽装防具。高台や遠くからの援護射撃担当",
+		items: [["AWP|RequiresAmmo"], ["M1911|RequiresAmmo"], ["Steak", 3], ["Iron Spade"], ["Ammo", 48]],
+	},
+	medic: {
+		name: "衛生兵", icon: "Medkit", armor: IRON_ARMOR,
+		desc: "TAR-21、味方回復キット、食料12、スコップ、鉄防具。前線の味方を回復して拠点を守る",
+		items: [["TAR-21|RequiresAmmo"], ["Medkit", 1, "heal"], ["Steak", 6], ["Baked Potato", 6], ["Iron Spade"], ["Ammo", 64]],
+	},
+}
+const DEFAULT_CLASS = "assault"
+const SKILLS = {
+	heal: { name: "味方回復キット", desc: `右クリックで周囲${CFG.heal.radius}ブロックの味方を${CFG.heal.amount}回復（再使用まで${CFG.heal.cooldownSec}秒）` },
+}
+// 補給NPCで買える物資。keep の物は、倒れても手元に残る
+const SUPPLIES = {
+	dirt: { name: "土", item: "Dirt", amount: 32, price: 4, keep: true, desc: "安い埋め戻し用。爆発には弱い" },
+	planks: { name: "木の板", item: "Maple Wood Planks", amount: 32, price: 6, keep: true, desc: "すばやく置ける足場や目隠しに。爆発には弱い" },
+	sandbag: { name: "土のう（砂岩）", item: "Sandstone", amount: 32, price: 10, keep: true, desc: "壁や塹壕のふちに。爆発に少し強いが、戦車には踏みつぶされる" },
+	bricks: { name: "石レンガ", item: "Stone Bricks", amount: 32, price: 14, keep: true, desc: "丈夫な壁に。爆発に少し強く、戦車も止められる" },
+	concrete: { name: "コンクリート", item: "Gray Concrete", amount: 32, price: 18, keep: true, desc: "防空壕の壁や床に。爆発に少し強い" },
+	iron: { name: "鉄ブロック", item: "Block of Iron", amount: 16, price: 30, keep: true, desc: "防空壕の屋根に。爆弾や砲弾1発につき1枚ずつしか壊れない" },
+	obsidian: { name: "黒曜石", item: "Obsidian", amount: 8, price: 45, keep: true, desc: "どの爆発でも壊れない。掘るにはダイヤのつるはしが向く" },
+	glass: { name: "ガラス", item: "Glass", amount: 16, price: 6, keep: true, desc: "のぞき窓に。爆発には弱い" },
+	ladder: { name: "はしご", item: "Maple Ladder", amount: 8, price: 5, keep: true, desc: "塹壕や見張り台の上り下りに" },
+	trapdoor: { name: "落とし戸", item: "Maple Trapdoor", amount: 2, price: 5, keep: true, desc: "防空壕の入口に" },
+	pickaxe: { name: "鉄のつるはし", item: "Iron Pickaxe", amount: 1, price: 10, keep: true, desc: "石やコンクリートを早く掘れる" },
+	diamondPickaxe: { name: "ダイヤのつるはし", item: "Diamond Pickaxe", amount: 1, price: 40, keep: true, desc: "硬いブロックもすばやく掘れる" },
+	diamondSpade: { name: "ダイヤのスコップ", item: "Diamond Spade", amount: 1, price: 25, keep: true, desc: "塹壕をすばやく掘れる" },
+	ammo: { name: "弾薬", item: "Ammo", amount: 64, price: 8, desc: "どの銃にも使える" },
+	grenade: { name: "手りゅう弾", item: "Frag Grenade", amount: 2, price: 12, desc: "投げると爆発する" },
+	smoke: { name: "発煙弾", item: "Smoke Grenade", amount: 2, price: 8, desc: "煙で敵の視界をさえぎる" },
+	rpg: { name: "RPG", item: "RPG", amount: 2, price: 30, desc: "戦車・航空機・陣地への攻撃に" },
+	potion: { name: "回復ポーション", item: "Instant Healing Potion", amount: 1, price: 10, desc: "飲むとすぐに体力が回復する" },
+	food: { name: "ステーキ", item: "Steak", amount: 6, price: 5, desc: "体力を回復する食料" },
+}
+// 爆発への強さ。[名前に含む言葉, 強さ]。上から順に見て、どれにも合わなければ 0（土・木・ガラスなど）。
+// 強さ1につき、爆発で壊れる半径が1ブロック小さくなる
+const BLAST_RESIST = [["Obsidian", 9], ["Block of", 3], ["Concrete", 2], ["Stone", 2], ["stone", 2], ["Brick", 2], ["Andesite", 2]]
+
+// 称号。need は通算の成績、price はコインで解放する。どちらも無ければ最初から使える
+const TITLES = {
+	rookie: { name: "新兵", icon: "fa-solid fa-user", color: "#c8d2dc" },
+	soldier: { name: "歩兵", icon: "fa-solid fa-person-military-pointing", color: "#b8e0a0", need: { kills: 10 } },
+	veteran: { name: "古参兵", icon: "fa-solid fa-shield-halved", color: "#8fd3ff", need: { kills: 50 } },
+	ace: { name: "エース", icon: "fa-solid fa-star", color: "#ffd86b", need: { kills: 200 } },
+	raider: { name: "突破隊員", icon: "fa-solid fa-flag", color: "#b8e0a0", need: { captures: 10 } },
+	commander: { name: "前線司令官", icon: "fa-solid fa-users-crown", color: "#ffb36b", need: { captures: 50 } },
+	winner: { name: "歴戦の勝者", icon: "fa-solid fa-trophy", color: "#ffd86b", need: { wins: 5 } },
+	hero: { name: "英雄", icon: "fa-solid fa-crown", color: "#ff9a4d", need: { wins: 20 } },
+	hunter: { name: "戦車狩り", icon: "fa-solid fa-truck", color: "#ff8f8f", need: { vehicles: 5 } },
+	destroyer: { name: "兵器破壊王", icon: "fa-solid fa-fire", color: "#ff6b6b", need: { vehicles: 25 } },
+	mercenary: { name: "傭兵", icon: "fa-solid fa-coins", color: "#d8c08a", price: 300 },
+	ghost: { name: "幽霊部隊", icon: "fa-solid fa-user-secret", color: "#c9a8ff", price: 1000 },
+	legend: { name: "伝説の兵士", icon: "fa-solid fa-ranking-star", color: "#ffe27a", price: 3000 },
+}
+const DEFAULT_TITLE = "rookie"
+const STAT_NAMES = { kills: "キル", captures: "拠点占領", wins: "勝利", vehicles: "兵器撃破" }
+
+// 出撃できる兵器。group は出撃枠の種類、キーは jet_fighter.js の機種名
+const SORTIES = {
+	stealth: { name: "ステルス戦闘機", group: "jet", icon: "fa-solid fa-rocket-launch", desc: "速い万能機。機銃・ミサイル・爆弾8発。滑走路の近くで選ぶ" },
+	attacker: { name: "対地攻撃機", group: "jet", icon: "fa-solid fa-fire", desc: "遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ" },
+	transport: { name: "輸送機", group: "transport", icon: "fa-solid fa-person-falling-burst", desc: "6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ" },
+	tank: { name: "主力戦車", group: "tank", icon: "fa-solid fa-truck", desc: "2人乗り。120mm主砲と重機関銃。車両エリアの近くで選ぶ" },
+}
+
+const SPAWN_CHOICES = {
+	auto: { name: "自動", icon: "fa-solid fa-location-check", desc: "前線にいちばん近い、自チームの拠点。無ければ基地" },
+	base: { name: "自陣基地", icon: "fa-solid fa-house", desc: "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ" },
+	...Object.fromEntries(CFG.map.flags.map((f) => [f.id, { name: "拠点" + f.id, icon: "fa-solid fa-flag", desc: f.name + "。占領していない間は基地になる" }])),
+}
+
+const SHOP_CLASS = "warClass"
+const SHOP_SUPPLY = "warSupply"
+const SHOP_VOTE = "warVote"
+const SHOP_TITLE = "warTitle"
+const SHOP_SORTIE = "warSortie"
+const SHOP_SPAWN = "warSpawn"
+const ARROW_ID = "warFlag"
+const DB_FIELDS = { coins: "war_coins", wins: "war_wins", kills: "war_kills", captures: "war_captures", vehicles: "war_vehicles" }
+const DB_CLASS = "war_class"
+const DB_TITLE = "war_title" // いま名乗っている称号
+const DB_TITLES = "war_titles" // コインで解放した称号
+const DB_BUILT = "warBuilt" // 建築が済んだ場所と版
+const DB_ENTITIES = "warEntities"
+const DB_DAMAGE = "warDamage" // まだ直していない場所。World Code を保存し直しても修復を続けるために使う
+const MAP_VERSION = 2 // 戦場の形を変えたら1つ増やす。古い版の戦場では、建て直すまで試合を始めない
+
+// ============================================================================
+// 2. 状態
+// ============================================================================
+const teamOf = Object.create(null) // プレイヤーID -> "red" / "blue"。試合に出ていない人は無し
+const profiles = new Map() // プレイヤーID -> 成績と、画面表示の控え
+const waitingDeploy = new Set() // 復活ボタンを押し、まだ場に出ていない人
+const votes = new Map() // プレイヤーID -> 次の試合で遊びたいモード
+const match = {
+	phase: "lobby", // lobby -> playing -> result -> lobby
+	ready: false, // 戦場が建築済みか
+	startAt: null, // 開始の時刻。人数が足りない間は null
+	endsAt: 0,
+	tickets: { red: 0, blue: 0 },
+	hadPlayers: { red: false, blue: false },
+	emptySince: null,
+	seconds: 0,
+	result: "",
+	rallyUntil: { red: 0, blue: 0 }, // 復活が早くなる時間の終わり
+}
+let started = false
+let nextSecondAt = 0
+let savedAt = 0
+let loggedErrors = 0
+
+// ============================================================================
+// 3. 汎用関数
+// ============================================================================
+const logError = (e) => {
+	if (loggedErrors < 5) {
+		loggedErrors++
+		api.log("[WAR] " + (e && e.message ? e.message : e))
+	}
+}
+// 1人分の失敗で全体が止まらないようにする呼び出し
+const safe = (fn, fallback) => {
+	try {
+		return fn()
+	} catch (e) {
+		logError(e)
+		return fallback
+	}
+}
+// 別ファイルの兵器コードが公開している関数を呼ぶ。入っていなければ undefined
+const callVehicle = (name, ...args) => {
+	const fn = globalThis[name]
+	return typeof fn === "function" ? safe(() => fn(...args)) : undefined
+}
+const isFlying = (id) => !!callVehicle("isJetPilot", id) // 航空機の乗員と乗客
+const inVehicle = (id) => !!callVehicle("isInVehicle", id) || isFlying(id) // 戦車も含む
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
+const pick = (list) => list[Math.floor(Math.random() * list.length)]
+const flatDistance = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
+const clock = (sec) => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0")
+const styled = (str, color) => ({ str, style: { color } })
+
+const say = (id, text, color) => safe(() => api.sendMessage(id, text, { color: color || "#d8e4ee" }))
+const playing = () => match.phase === "playing"
+const teamMembers = (team) => api.getPlayerIds().filter((id) => teamOf[id] === team)
+const isAdmin = (id) =>
+	CFG.admins.includes(api.getEntityName(id)) ||
+	(CFG.ownerIsAdmin && !!api.ownerDbId && api.getPlayerDbId(id) === api.ownerDbId)
+
+const announce = (text, color, sound) => {
+	api.broadcastMessage(text, { color })
+	for (const id of api.getPlayerIds()) {
+		safe(() => {
+			api.sendFlyingMiddleMessage(id, [styled(text, color)], 100, 2500)
+			if (sound) {
+				api.playSound(id, sound, 0.7, 1)
+			}
+		})
+	}
+}
+
+// --- 座標 ---
+// 戦場の中心。建築済みなら、建てた場所を保存から読み直して使う
+let [OX, OY, OZ] = CFG.map.origin
+const setOrigin = (origin) => {
+	;[OX, OY, OZ] = origin
+	flags.forEach((flag) => (flag.center = standAt(flag.pos)))
+}
+// 人が立つ位置。ずれの y は「地面の上に立つ高さ」を 0 とし、ブロックの真ん中に合わせる
+const standAt = ([x, y, z]) => [OX + x + 0.5, OY + y + 1, OZ + z + 0.5]
+const toLocal = ([x, y, z]) => [x - OX - 0.5, y - OY - 1, z - OZ - 0.5]
+// 赤の基地の座標を、青なら左右反対にする
+const forTeam = (team, [x, y, z]) => [x * TEAMS[team].side, y, z]
+const lobbySpawn = () => standAt([0, CFG.map.lobby.y, 2])
+const isBelowField = (pos) => pos[1] < OY - CFG.map.digDepth - 1
+const inBattlefield = (pos, margin) => {
+	const [x, , z] = toLocal(pos)
+	return Math.abs(x) <= CFG.map.halfX + 0.5 + margin && Math.abs(z) <= CFG.map.halfZ + 0.5 + margin && !isBelowField(pos)
+}
+const inBase = (team, pos) => toLocal(pos)[0] * TEAMS[team].side <= CFG.map.base.front
+
+// ============================================================================
+// 4. プレイヤーの成績（保存と読み込み）
+// ============================================================================
+const loadProfile = (id) => {
+	const number = (key) => Number(safe(() => api.getPlayerDbValue(id, key), 0)) || 0
+	const text = (key) => String(safe(() => api.getPlayerDbValue(id, key), "") || "")
+	const savedClass = text(DB_CLASS)
+	const savedTitle = text(DB_TITLE)
+	const profile = {
+		classId: has(CLASSES, savedClass) ? savedClass : DEFAULT_CLASS,
+		title: has(TITLES, savedTitle) ? savedTitle : DEFAULT_TITLE,
+		boughtTitles: text(DB_TITLES).split(",").filter((key) => has(TITLES, key)),
+		spawn: "auto",
+		roundKills: 0,
+		roundCaptures: 0,
+		armed: null, // いま装備している兵科
+		shieldUntil: 0,
+		keepNames: new Set(), // 倒れても手元に残す物の名前。買った物資と、掘って手に入れたブロック
+		stash: {}, // 装備を配り直すまで預かっている数
+		skillReadyAt: 0,
+		equipReadyAt: 0,
+		npcReadyAt: 0,
+		outSince: null,
+		dirty: false,
+		shown: {}, // 画面に最後に送った内容。変わったときだけ送る
+	}
+	for (const [field, key] of Object.entries(DB_FIELDS)) {
+		profile[field] = number(key)
+	}
+	profiles.set(id, profile)
+	return profile
+}
+const profileOf = (id) => profiles.get(id) || loadProfile(id)
+const saveProfile = (id) => {
+	const profile = profiles.get(id)
+	if (!profile || !profile.dirty) {
+		return
+	}
+	profile.dirty = false
+	safe(() => {
+		for (const [field, key] of Object.entries(DB_FIELDS)) {
+			api.setPlayerDbValue(id, key, profile[field])
+		}
+		api.setPlayerDbValue(id, DB_CLASS, profile.classId)
+		api.setPlayerDbValue(id, DB_TITLE, profile.title)
+		api.setPlayerDbValue(id, DB_TITLES, profile.boughtTitles.join(","))
+	})
+}
+const saveAll = () => [...profiles.keys()].forEach(saveProfile)
+const addStats = (id, changes) => {
+	const profile = profileOf(id)
+	for (const [field, amount] of Object.entries(changes)) {
+		profile[field] += amount
+	}
+	profile.dirty = true
+}
+
+// ============================================================================
+// 5. チーム
+// ============================================================================
+// 敵は撃てて味方は撃てないように、2人の間の設定をそろえる
+const linkPair = (a, b) => {
+	const hostile = !!teamOf[a] && !!teamOf[b] && teamOf[a] !== teamOf[b]
+	api.setOtherEntitySetting(a, b, "canAttack", hostile)
+	api.setOtherEntitySetting(b, a, "canAttack", hostile)
+}
+const setTeam = (id, team) => {
+	if (team) {
+		teamOf[id] = team
+		match.hadPlayers[team] = true
+	} else {
+		delete teamOf[id]
+	}
+	for (const other of api.getPlayerIds()) {
+		if (other !== id) {
+			safe(() => linkPair(id, other))
+		}
+	}
+	updateNameTag(id)
+}
+const updateNameTag = (id) =>
+	safe(() => {
+		const team = TEAMS[teamOf[id]]
+		const { title, classId } = profileOf(id)
+		const { name, color } = TITLES[title]
+		const set = (key, value) => api.setTargetedPlayerSettingForEveryone(id, key, value, true)
+		set("nameColour", team ? team.nameColour : "default")
+		set("colorInLobbyLeaderboard", team ? team.color : "")
+		set("nameTagInfo", team ? {
+			backgroundColor: team.tagColor,
+			content: [styled(`[${team.short}] ${api.getEntityName(id)}`, team.color)],
+			subtitle: [styled(name, color), styled("  " + CLASSES[classId].name, "#e8e8e8")],
+		} : match.ready ? {
+			backgroundColor: "rgba(24, 28, 34, 0.75)",
+			content: [styled(api.getEntityName(id), "#ffffff")],
+			subtitle: [styled(name, color)],
+		} : null)
+	})
+const smallerTeam = () => {
+	const red = teamMembers("red").length
+	const blue = teamMembers("blue").length
+	if (red !== blue) {
+		return red < blue ? "red" : "blue"
+	}
+	return match.tickets.red <= match.tickets.blue ? "red" : "blue"
+}
+const shuffled = (list) => {
+	const out = list.slice()
+	for (let i = out.length - 1; i > 0; i--) {
+		const k = Math.floor(Math.random() * (i + 1))
+		;[out[i], out[k]] = [out[k], out[i]]
+	}
+	return out
+}
+
+// ============================================================================
+// 6. 兵科・装備・スキル
+// ============================================================================
+const skillAttributes = (skill) => ({
+	customDisplayName: SKILLS[skill].name,
+	customDescription: SKILLS[skill].desc,
+	customAttributes: { warSkill: skill },
+})
+// スキルのアイテムが、本来の使い方で消費されてしまったときに戻す
+const restoreSkillItem = (id) => {
+	const { armed } = profileOf(id)
+	const [item, amount, skill] = (armed && CLASSES[armed].items.find((entry) => entry[2])) || []
+	if (skill && !inVehicle(id) && api.getInventoryItemAmount(id, item) === 0) {
+		api.giveItem(id, item, amount, skillAttributes(skill))
+	}
+}
+// 買った物資と掘ったブロックを数えて預かる。兵科の装備と同じ物は、配られる分を引いて増えないようにする
+const stashSupplies = (id) => {
+	const { armed, keepNames, stash } = profileOf(id)
+	if (!armed) {
+		return
+	}
+	for (const name of keepNames) {
+		const [, inKit = 1] = CLASSES[armed].items.find(([item]) => item === name) || [name, 0]
+		const amount = Math.max(0, api.getInventoryItemAmount(id, name) - inKit)
+		stash[name] = (stash[name] || 0) + amount
+	}
+}
+const equip = (id) => {
+	const profile = profileOf(id)
+	const kit = CLASSES[profile.classId]
+	callVehicle("leaveVehicle", id) // 操縦アイテムやグライダーを先に返させる。戦車はその場に残る
+	stashSupplies(id)
+	api.clearInventory(id)
+	kit.items.forEach(([item, amount, skill], slot) => {
+		api.setItemSlot(id, slot, item, amount === undefined ? null : amount, skill ? skillAttributes(skill) : {})
+		// 重ねられないアイテムは、足りない分を空きスロットへ入れる
+		const missing = amount > 1 ? amount - api.getInventoryItemAmount(id, item) : 0
+		if (missing > 0) {
+			api.giveItem(id, item, missing)
+		}
+	})
+	const material = kit.armor(teamOf[id])
+	ARMOR_PARTS.forEach((part, i) => api.setItemSlot(id, ARMOR_SLOT + i, material + " " + part))
+	for (const [name, amount] of Object.entries(profile.stash)) {
+		if (amount > 0) {
+			api.giveItem(id, name, amount)
+		}
+	}
+	profile.stash = {}
+	api.setSelectedInventorySlotI(id, 0)
+	profile.armed = profile.classId
+}
+const disarm = (id) => {
+	const profile = profileOf(id)
+	if (profile.armed) {
+		stashSupplies(id)
+		profile.armed = null
+		api.clearInventory(id)
+	}
+}
+
+const chooseClass = (id, classId, now) => {
+	const profile = profileOf(id)
+	const { name } = CLASSES[classId]
+	profile.classId = classId
+	profile.dirty = true
+	markShopChoice(id, SHOP_CLASS, CLASSES, classId)
+	if (!playing() || !teamOf[id]) {
+		say(id, `兵科を${name}にしました。試合が始まると装備が配られます`)
+		return
+	}
+	updateNameTag(id)
+	const atBase = api.isAlive(id) && inBase(teamOf[id], api.getPosition(id)) && !inVehicle(id)
+	if (atBase && now >= profile.equipReadyAt) {
+		profile.equipReadyAt = now + 10000
+		equip(id)
+		say(id, `${name}の装備に着替えました`)
+	} else {
+		say(id, `兵科を${name}にしました。次の復活から装備が変わります`)
+	}
+}
+const chooseSpawn = (id, choice) => {
+	profileOf(id).spawn = choice
+	markShopChoice(id, SHOP_SPAWN, SPAWN_CHOICES, choice)
+	say(id, `出撃地点を「${SPAWN_CHOICES[choice].name}」にしました。次の復活から使います`)
+}
+
+const useSkill = (id, skill, now) => {
+	if (skill !== "heal" || !playing() || !teamOf[id] || !api.isAlive(id)) {
+		return
+	}
+	const profile = profileOf(id)
+	if (now < profile.skillReadyAt) {
+		// 押しっぱなしで何度も呼ばれるので、案内は1秒に1回まで
+		if (now - (profile.skillNoticeAt || 0) > 1000) {
+			profile.skillNoticeAt = now
+			say(id, `回復キットは準備中です。残り${Math.ceil((profile.skillReadyAt - now) / 1000)}秒`, "#ffcf6b")
+		}
+		return
+	}
+	profile.skillReadyAt = now + CFG.heal.cooldownSec * 1000
+	profile.skillNoticeAt = now
+	const center = api.getPosition(id)
+	let healed = 0
+	for (const ally of teamMembers(teamOf[id])) {
+		const pos = api.getPosition(ally)
+		if (!api.isAlive(ally) || Math.hypot(...pos.map((v, i) => v - center[i])) > CFG.heal.radius) {
+			continue
+		}
+		const amount = Math.min(CFG.heal.amount, Math.floor((api.getClientOption(ally, "maxHealth") || 100) - api.getHealth(ally)))
+		if (amount <= 0) {
+			continue
+		}
+		api.applyHealthChange(ally, amount)
+		healEffect(pos)
+		if (ally !== id) {
+			healed++
+			say(ally, `${api.getEntityName(id)} が${amount}回復してくれました`, "#8fe388")
+		}
+	}
+	healEffect(center)
+	api.broadcastSound("levelup", 0.6, 1.4, { playerIdOrPos: center, maxHearDist: 30, refDistance: 8 })
+	api.applyEffect(id, "回復キット準備中", CFG.heal.cooldownSec * 1000, { icon: "Healing Pulse", displayName: "回復キット準備中" })
+	if (healed > 0) {
+		addStats(id, { coins: CFG.coins.heal * healed })
+	}
+	say(id, healed > 0 ? `味方${healed}人を回復しました` : "回復キットを使いました", "#8fe388")
+}
+const healEffect = (pos) =>
+	safe(() => api.playParticleEffect({
+		texture: "heart", pos1: [pos[0] - 0.6, pos[1] + 0.6, pos[2] - 0.6], pos2: [pos[0] + 0.6, pos[1] + 1.8, pos[2] + 0.6],
+		dir1: [-0.2, 1, -0.2], dir2: [0.2, 1.5, 0.2], minLifeTime: 0.6, maxLifeTime: 1.2, minEmitPower: 0.6, maxEmitPower: 1.4,
+		minSize: 0.25, maxSize: 0.45, manualEmitCount: 12, gravity: [0, 0, 0],
+		colorGradients: [{ timeFraction: 0, minColor: [120, 255, 140, 1], maxColor: [170, 255, 180, 1] }],
+		velocityGradients: [{ timeFraction: 0, factor: 1, factor2: 1 }], blendMode: 1, hideDist: 60,
+	}))
+
+// --- 補給NPC の買い物 ---
+const nearSupplyNpc = (id) => {
+	const pos = api.getPosition(id)
+	return npcs.some((npc) => npc.action === "supply" && canUseSupply(npc, teamOf[id]) && flatDistance(standAt(npc.pos), pos) <= CFG.supplyRange)
+}
+// 自陣のNPCと、自チームが占領している拠点のNPCだけが使える
+const canUseSupply = (npc, team) => (npc.flag ? mode.uses(npc.flag) && npc.flag.owner === team : npc.team === team)
+const buySupply = (id, key) => {
+	const profile = profileOf(id)
+	const { name, item, amount, price, keep } = SUPPLIES[key]
+	const tell = (text, color) => {
+		say(id, text, color)
+		safe(() => api.sendOverShopInfo(id, text))
+	}
+	if (!playing() || !teamOf[id] || !api.isAlive(id)) {
+		tell("物資は、試合中に補給NPCのそばで買えます", "#ffcf6b")
+	} else if (inVehicle(id)) {
+		tell("乗り物から降りてから買ってください", "#ffcf6b")
+	} else if (!nearSupplyNpc(id)) {
+		tell("物資は、自陣か、占領した拠点にいる補給NPCのそばで買えます", "#ffcf6b")
+	} else if (profile.coins < price) {
+		tell(`コインが足りません。${name}は${price}コインです（いま ${profile.coins}コイン）`, "#ffcf6b")
+	} else {
+		const given = api.giveItem(id, item, amount)
+		if (given <= 0) {
+			tell("持ち物がいっぱいです", "#ffcf6b")
+			return
+		}
+		const paid = Math.ceil((price * given) / amount) // 入りきらなかった分の代金は取らない
+		addStats(id, { coins: -paid })
+		if (keep) {
+			profile.keepNames.add(item)
+		}
+		tell(`${name}を${given}個買いました（${paid}コイン、残り ${profile.coins}コイン）`, "#8fe388")
+	}
+}
+
+// --- 称号 ---
+const isTitleOpen = (profile, key) => {
+	const { need, price } = TITLES[key]
+	return price ? profile.boughtTitles.includes(key) : Object.entries(need || {}).every(([stat, amount]) => profile[stat] >= amount)
+}
+const titleDesc = (profile, key) => {
+	const { need, price } = TITLES[key]
+	if (isTitleOpen(profile, key)) {
+		return "解放済み。名札とランキングに表示されます"
+	}
+	return price
+		? `${price}コインで解放（いま ${profile.coins}コイン）`
+		: Object.entries(need).map(([stat, amount]) => `通算${amount}${STAT_NAMES[stat]}で解放（いま ${profile[stat]}）`).join("、")
+}
+const chooseTitle = (id, key) => {
+	const profile = profileOf(id)
+	const { name, price } = TITLES[key]
+	if (!isTitleOpen(profile, key)) {
+		if (!price || profile.coins < price) {
+			say(id, `称号「${name}」は、まだ使えません。${titleDesc(profile, key)}`, "#ffcf6b")
+			return
+		}
+		addStats(id, { coins: -price })
+		profile.boughtTitles.push(key)
+		say(id, `${price}コインで称号「${name}」を解放しました`, "#ffd27a")
+	}
+	profile.title = key
+	profile.dirty = true
+	saveProfile(id) // コインを使ったすぐあとに落ちても、解放した称号が残るようにする
+	updateNameTag(id)
+	showTitleShop(id)
+	say(id, `称号を「${name}」にしました`, TITLES[key].color)
+}
+// 成績が変わると解放の状態も変わるので、変わった分だけショップの表示を直す
+const showTitleShop = (id) => {
+	const profile = profileOf(id)
+	for (const key of Object.keys(TITLES)) {
+		const open = isTitleOpen(profile, key)
+		const { price } = TITLES[key]
+		show(id, "title:" + key, {
+			isSelected: key === profile.title,
+			buyButtonText: key === profile.title ? "使用中" : open ? "名乗る" : price ? `${price}コイン` : "未解放",
+			description: titleDesc(profile, key),
+		}, (changes) => api.updateShopItemForPlayer(id, SHOP_TITLE, key, changes))
+	}
+}
+
+// --- ショップ（Bキーで開く選択画面） ---
+const createShops = () => {
+	const supplies = Object.fromEntries(Object.entries(SUPPLIES).map(([key, item]) =>
+		[key, { ...item, icon: item.item, name: item.amount > 1 ? `${item.name} ${item.amount}個` : item.name }]))
+	const addCategory = (key, title, description, sortPriority, entries, buyButtonText) => {
+		api.configureShopCategory(key, { customTitle: title, description, sortPriority, autoSelectCategory: key === SHOP_CLASS })
+		Object.entries(entries).forEach(([itemKey, item], i) =>
+			api.createShopItem(key, itemKey, {
+				image: item.icon, customTitle: item.name, description: item.desc || "", buyButtonText: buyButtonText || `${item.price}コイン`, canBuy: true, sortPriority: 100 - i,
+			}),
+		)
+	}
+	addCategory(SHOP_CLASS, "兵科", "選んだ兵科の装備（KIT）が、復活するたびに配られます", 6, CLASSES, "選ぶ")
+	addCategory(SHOP_SUPPLY, "物資", "試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります", 5, supplies)
+	addCategory(SHOP_VOTE, "モード投票", "次の試合のモードを決めます。いちばん票の多いモードで始まります", 4, MODES, "投票")
+	addCategory(SHOP_TITLE, "称号", "名札とランキングに出る称号を選びます", 3, TITLES, "名乗る")
+	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します", 2, SORTIES, "出撃")
+	addCategory(SHOP_SPAWN, "出撃地点", "復活する場所を選びます", 1, SPAWN_CHOICES, "選ぶ")
+}
+const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
+	for (const key of Object.keys(entries)) {
+		safe(() => api.updateShopItemForPlayer(id, category, key, {
+			isSelected: key === chosen, buyButtonText: key === chosen ? "選択中" : offText,
+		}))
+	}
+}
+
+// ============================================================================
+// 7. ゲームモード
+// ============================================================================
+// どのモードも createMode で作り、MODES に足すと投票に出る。
+//   name, icon, desc   投票画面の表示      goal, guide   開始時の全体の案内と、本人への案内
+//   tickets            最初のチケット      flagIds       使う拠点（空なら、倒した数だけで勝負する）
+//   bleed, bleedSec    持っている拠点の数 -> bleedSec 秒ごとに減らす相手のチケット
+//   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
+//   flagSpawn          true なら、占領した拠点から復活する。false なら、自陣寄りの前哨地点から復活する
+const flags = CFG.map.flags.map((f) => ({
+	...f,
+	center: standAt(f.pos), // 占領範囲の中心
+	progress: 0, // -100（青が占領）から +100（赤が占領）
+	owner: null,
+	inside: { red: [], blue: [] },
+	painted: "", // いま旗に塗ってある羊毛
+}))
+const FLAG_POLE = 8 // 旗ざおの高さ
+
+const createMode = ({
+	flagIds = [], bleed = {}, bleedSec = CFG.bleedSec, flagSpawn = false, respawnSec = CFG.respawnSec, rally = false, ...info
+}) => {
+	const used = flags.filter((f) => flagIds.includes(f.id))
+	const held = (team) => used.filter((f) => f.owner === team).length
+	const clear = () => {
+		flags.forEach((f) => Object.assign(f, { progress: 0, owner: null, inside: { red: [], blue: [] } }))
+		match.rallyUntil = { red: 0, blue: 0 }
+	}
+	return {
+		...info,
+		uses: (flag) => used.includes(flag),
+		start: clear,
+		leave: clear,
+		// 毎秒の処理
+		second() {
+			used.forEach(updateFlag)
+			for (const team of ["red", "blue"]) {
+				if (match.seconds % bleedSec === 0) {
+					loseTickets(enemyOf(team), bleed[held(team)] || 0)
+				}
+			}
+		},
+		// 拠点を占領したとき
+		onCapture(team, now) {
+			if (rally) {
+				match.rallyUntil[team] = now + CFG.frontline.rallySec * 1000
+				teamMembers(team).forEach((id) => say(id, `ラリー発動。${CFG.frontline.rallySec}秒間、味方の復活が${CFG.frontline.rallyRespawnSec}秒に早まります`, "#8fe388"))
+			}
+		},
+		respawnSec: (team, now) => (now < match.rallyUntil[team] ? CFG.frontline.rallyRespawnSec : respawnSec),
+		onKill(attacker, victim) {
+			loseTickets(teamOf[victim], CFG.killTickets)
+		},
+		// 勝ったチーム。まだ決まらなければ null
+		winner(timeUp) {
+			const { red, blue } = match.tickets
+			if (!timeUp && red > 0 && blue > 0) {
+				return null
+			}
+			return red === blue ? "draw" : red > blue ? "red" : "blue"
+		},
+		// 前線の復活地点。基地から出すなら null
+		spawnPoint(id) {
+			const { spawn } = profileOf(id)
+			return spawn === "base" ? null : flagSpawn ? flagSpawnPoint(teamOf[id], spawn, used) : outpostSpawnPoint(teamOf[id])
+		},
+		// 右側の表示に出す1行
+		status() {
+			if (used.length === 0) {
+				return [styled("敵を倒してチケットを減らす", NEUTRAL.color)]
+			}
+			return used.map((f, i) => {
+				const side = TEAMS[f.owner] || NEUTRAL
+				return styled(`${i ? " " : ""}[${f.id}:${side.short}]`, side.color)
+			})
+		},
+		// 方向矢印の目標。無ければ null
+		target(id) {
+			const pos = api.getPosition(id)
+			const goals = used.filter((f) => f.owner !== teamOf[id])
+			if (goals.length === 0) {
+				return null
+			}
+			const flag = goals.reduce((a, b) => (flatDistance(b.center, pos) < flatDistance(a.center, pos) ? b : a))
+			return { pos: [flag.center[0], flag.center[1] + 4, flag.center[2]], text: "拠点" + flag.id, color: (TEAMS[flag.owner] || NEUTRAL).color }
+		},
+		// 画面上部の占領ゲージ。拠点の外なら ""
+		topText(id) {
+			const flag = used.find((f) => f.inside[teamOf[id]] && f.inside[teamOf[id]].includes(id))
+			if (!flag) {
+				return ""
+			}
+			const mine = flag.inside[teamOf[id]].length
+			const enemy = flag.inside[enemyOf(teamOf[id])].length
+			const percent = Math.abs(Math.round(flag.progress))
+			const side = flag.progress > 0 ? TEAMS.red : flag.progress < 0 ? TEAMS.blue : NEUTRAL
+			const state = flag.owner === teamOf[id] && percent === 100 && enemy === 0 ? "確保済み" : mine === enemy ? "交戦中" : mine > enemy ? "占領中" : "敵が占領中"
+			const bars = Math.round(percent / 10)
+			return [
+				styled(`拠点${flag.id} ${state} `, "#ffffff"),
+				styled(`[${"|".repeat(bars)}${".".repeat(10 - bars)}] ${percent}%`, side.color),
+			]
+		},
+	}
+}
+const flagSpawnPoint = (team, choice, used) => {
+	// 敵が踏み込んでいる拠点には出さない
+	const usable = used.filter((f) => f.owner === team && f.inside[enemyOf(team)].length === 0)
+	if (usable.length === 0) {
+		return null
+	}
+	if (choice !== "auto") {
+		const chosen = usable.find((f) => f.id === choice)
+		return chosen ? openSpot(standAt(pick(chosen.spawns[team]))) : null
+	}
+	const goals = used.filter((f) => f.owner !== team)
+	const gap = (f) => Math.min(...goals.map((g) => flatDistance(f.center, g.center)))
+	const nearest = goals.length > 0 ? usable.reduce((a, b) => (gap(b) < gap(a) ? b : a)) : pick(usable)
+	return openSpot(standAt(pick(nearest.spawns[team])))
+}
+// 置かれたブロックの中に出てしまわないよう、体が入る高さまで上げる
+const openSpot = ([x, y, z]) => {
+	const solid = (h) => api.getBlockSolidity(Math.floor(x), y + h, Math.floor(z))
+	let up = 0
+	while (up < 12 && (solid(up) || solid(up + 1))) {
+		up++
+	}
+	return [x, y + up, z]
+}
+// 拠点から復活しないモードでは、赤は市街地、青は丘から出る。敵が近くにいれば基地に戻す
+const outpostSpawnPoint = (team) => {
+	const outpost = flags[team === "red" ? 0 : flags.length - 1]
+	const danger = teamMembers(enemyOf(team)).some((id) => api.isAlive(id) && flatDistance(api.getPosition(id), outpost.center) < 25)
+	return danger ? null : openSpot(standAt(pick(outpost.spawns[team])))
+}
+
+const MODES = {
+	frontline: createMode({
+		name: "フロントライン", icon: "fa-solid fa-crown", tickets: CFG.frontline.tickets, flagIds: ["A", "B", "C"],
+		bleed: CFG.frontline.bleedByFlags, bleedSec: CFG.frontline.bleedSec, flagSpawn: true, respawnSec: CFG.frontline.respawnSec, rally: true,
+		desc: "敵を倒すか、拠点を持ち続けて相手のチケットを減らす。1つでも持っていれば減り、占領すると味方の復活が早くなる",
+		goal: "敵を倒し、拠点を守り続けて、相手のチケットを0にしよう",
+		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります",
+	}),
+	conquest: createMode({
+		name: "コンクエスト", icon: "fa-solid fa-flag", tickets: CFG.initialTickets, flagIds: ["A", "B", "C"], bleed: CFG.bleedByFlags, flagSpawn: true,
+		desc: "拠点の過半数を持つか、敵を倒して、相手のチケットを減らす",
+		goal: "拠点を占領して相手のチケットを0にしよう",
+		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう",
+	}),
+	deathmatch: createMode({
+		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: CFG.deathmatchTickets,
+		desc: "拠点は無し。敵を倒した数で勝負する",
+		goal: `先に${CFG.deathmatchTickets}人倒そう`,
+		guide: "敵を倒すと、相手のチケットが減ります",
+	}),
+}
+let mode = MODES[CFG.mode] || MODES.frontline
+
+// --- モード投票 ---
+const voteCount = (key) => [...votes.values()].filter((vote) => vote === key).length
+const showVotes = () => {
+	for (const [key, { desc }] of Object.entries(MODES)) {
+		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${desc}（いま${voteCount(key)}票）` }))
+	}
+}
+const castVote = (id, key) => {
+	if (votes.get(id) === key) {
+		return
+	}
+	votes.set(id, key)
+	showVotes()
+	markShopChoice(id, SHOP_VOTE, MODES, key, "投票")
+	const text = `${api.getEntityName(id)} が「${MODES[key].name}」に投票しました（${voteCount(key)}票）`
+	for (const other of api.getPlayerIds()) {
+		if (!teamOf[other] || other === id) {
+			say(other, text, "#ffd27a")
+		}
+	}
+}
+// 票のいちばん多いモード。同じ票数なら抽選、だれも投票していなければ CFG.mode
+const takeVoteResult = () => {
+	const most = Math.max(...Object.keys(MODES).map(voteCount))
+	const winner = most > 0 ? MODES[pick(Object.keys(MODES).filter((key) => voteCount(key) === most))] : MODES[CFG.mode] || MODES.frontline
+	votes.clear()
+	showVotes()
+	api.getPlayerIds().forEach((id) => markShopChoice(id, SHOP_VOTE, MODES, null, "投票"))
+	return winner
+}
+
+const loseTickets = (team, amount) => {
+	match.tickets[team] = Math.max(0, match.tickets[team] - amount)
+}
+
+const updateFlag = (flag) => {
+	const inside = { red: [], blue: [] }
+	for (const id of api.getPlayerIds()) {
+		if (!teamOf[id] || !api.isAlive(id) || waitingDeploy.has(id) || isFlying(id)) {
+			continue
+		}
+		const pos = api.getPosition(id)
+		if (flatDistance(pos, flag.center) <= flag.radius && Math.abs(pos[1] - flag.center[1]) <= CFG.captureHeight) {
+			inside[teamOf[id]].push(id)
+		}
+	}
+	flag.inside = inside
+	flag.progress = clamp(flag.progress + (inside.red.length - inside.blue.length) * CFG.captureRate, -100, 100)
+
+	const before = flag.owner
+	if (flag.progress >= 100) {
+		flag.owner = "red"
+	} else if (flag.progress <= -100) {
+		flag.owner = "blue"
+	} else if (before && flag.progress * TEAMS[before].side <= 0) {
+		flag.owner = null
+	}
+	if (flag.owner === before) {
+		return
+	}
+	paintFlag(flag)
+	if (!flag.owner) {
+		announce(`拠点${flag.id}が中立になった！`, NEUTRAL.color, "lowDrum1")
+		return
+	}
+	const team = TEAMS[flag.owner]
+	announce(`${team.name}が拠点${flag.id}を占領した！`, team.color, "trumpetFlare")
+	mode.onCapture(flag.owner, api.now())
+	for (const id of inside[flag.owner]) {
+		addStats(id, { captures: 1, roundCaptures: 1, coins: CFG.coins.capture })
+		say(id, `拠点${flag.id}の占領に貢献しました。コイン +${CFG.coins.capture}`, "#ffd27a")
+	}
+}
+// 旗と台座の色を、持ち主に合わせて塗り替える。まだ読み込まれていない場所なら、次の秒にやり直す
+const paintFlag = (flag) => {
+	const { wool } = TEAMS[flag.owner] || NEUTRAL
+	const [x, y, z] = [OX + flag.pos[0], OY + flag.pos[1], OZ + flag.pos[2]]
+	if (flag.painted === wool || !api.isBlockInLoadedChunk(x, y, z) || !api.isBlockInLoadedChunk(x + 4, y + FLAG_POLE, z)) {
+		return
+	}
+	api.setBlockRect([x + 1, y + FLAG_POLE - 2, z], [x + 4, y + FLAG_POLE, z], wool)
+	for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+		api.setBlock(x + dx, y + 1, z + dz, wool)
+	}
+	flag.painted = wool
+}
+
+// ============================================================================
+// 8. 試合の進行
+// ============================================================================
+const moveTo = (id, pos, facing) => {
+	if (api.isAlive(id)) {
+		api.setPosition(id, pos[0], pos[1], pos[2])
+		api.setVelocity(id, 0, 0, 0)
+	} else {
+		api.forceRespawn(id, pos)
+	}
+	if (facing) {
+		safe(() => api.setCameraDirection(id, facing))
+	}
+}
+const baseSpawn = (team) => standAt(forTeam(team, pick(CFG.map.base.spawns)))
+const facingEnemy = (team) => [TEAMS[team].side, 0, 0]
+
+const enterLobby = (id) => {
+	callVehicle("dismissJet", id)
+	waitingDeploy.delete(id)
+	setTeam(id, null)
+	disarm(id)
+	const profile = profileOf(id)
+	Object.assign(profile, { shieldUntil: 0, outSince: null, stash: {}, keepNames: new Set() })
+	api.setClientOption(id, "invincible", true)
+	safe(() => api.removeEffect(id, "出撃シールド"))
+	if (match.ready) {
+		moveTo(id, lobbySpawn(), [0, 0, -1])
+	}
+	safe(() => api.setHealth(id, api.getClientOption(id, "maxHealth") || 100))
+}
+
+// 場に出た人へ、装備と短い無敵を与える
+const deploy = (id, now) => {
+	const profile = profileOf(id)
+	waitingDeploy.delete(id)
+	equip(id)
+	profile.outSince = null
+	profile.shieldUntil = now + CFG.spawnShieldSec * 1000
+	api.setClientOption(id, "invincible", true)
+	safe(() => api.applyEffect(id, "出撃シールド", CFG.spawnShieldSec * 1000, { icon: "HealthShield", displayName: "出撃シールド" }))
+	safe(() => api.setCameraDirection(id, facingEnemy(teamOf[id])))
+}
+const endShield = (id) => {
+	const profile = profileOf(id)
+	if (profile.shieldUntil > 0) {
+		profile.shieldUntil = 0
+		api.setClientOption(id, "invincible", false)
+		safe(() => api.removeEffect(id, "出撃シールド"))
+	}
+}
+const joinMatch = (id, team, now) => {
+	Object.assign(profileOf(id), { roundKills: 0, roundCaptures: 0 })
+	setTeam(id, team)
+	moveTo(id, baseSpawn(team))
+	if (api.isAlive(id)) {
+		api.setHealth(id, api.getClientOption(id, "maxHealth") || 100)
+		deploy(id, now)
+	} else {
+		waitingDeploy.add(id)
+	}
+	say(id, `あなたは${TEAMS[team].name}です。${mode.guide}`, TEAMS[team].color)
+}
+
+const startMatch = (now) => {
+	mode = takeVoteResult()
+	Object.assign(match, {
+		phase: "playing", startAt: null, endsAt: now + CFG.matchSec * 1000, seconds: 0, emptySince: null,
+		tickets: { red: mode.tickets, blue: mode.tickets }, hadPlayers: { red: false, blue: false },
+	})
+	repairStage()
+	resetSorties()
+	mode.start()
+	const first = Math.random() < 0.5 ? 0 : 1
+	shuffled(api.getPlayerIds()).forEach((id, i) => safe(() => joinMatch(id, (i + first) % 2 ? "blue" : "red", now)))
+	announce(`${mode.name} 開始！ ${mode.goal}`, "#ffd27a", "trumpetFlare")
+}
+
+const endMatch = (winner, now) => {
+	Object.assign(match, { phase: "result", endsAt: now + CFG.resultSec * 1000 })
+	match.result = winner === "draw" ? "引き分け" : TEAMS[winner].name + "の勝利"
+	for (const id of api.getPlayerIds()) {
+		if (!teamOf[id]) {
+			continue
+		}
+		safe(() => {
+			callVehicle("dismissJet", id)
+			endShield(id)
+			api.setClientOption(id, "invincible", true)
+			const won = teamOf[id] === winner
+			addStats(id, { coins: won ? CFG.coins.win : CFG.coins.join, wins: won ? 1 : 0 })
+		})
+	}
+	repairStage()
+	saveAll()
+	announce(match.result, winner === "draw" ? NEUTRAL.color : TEAMS[winner].color, "levelup")
+	api.broadcastMessage(`残りチケット 赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, { color: "#d8e4ee" })
+	const best = api.getPlayerIds().filter((id) => teamOf[id])
+		.map((id) => ({ name: api.getEntityName(id), ...profileOf(id) }))
+		.sort((a, b) => b.roundKills + b.roundCaptures * 2 - a.roundKills - a.roundCaptures * 2).slice(0, 3)
+	best.forEach((p, i) => api.broadcastMessage(`${i + 1}位 ${p.name}  キル ${p.roundKills}  占領 ${p.roundCaptures}`, { color: "#ffd27a" }))
+}
+
+const returnToLobby = () => {
+	Object.assign(match, { phase: "lobby", startAt: null, result: "" })
+	mode.leave()
+	callVehicle("clearVehicles") // 途中で抜けた人が残した戦車も片付ける
+	resetSorties()
+	repairStage()
+	for (const id of api.getPlayerIds()) {
+		safe(() => enterLobby(id))
+	}
+}
+
+const updateLobby = (now) => {
+	if (!match.ready || builder.running) {
+		match.startAt = null
+		return
+	}
+	const count = api.getPlayerIds().length
+	if (count < CFG.minPlayers) {
+		match.startAt = null
+	} else if (match.startAt === null) {
+		match.startAt = now + CFG.lobbySec * 1000
+	} else if (now >= match.startAt) {
+		startMatch(now)
+	} else if (match.startAt - now <= 5000) {
+		api.getPlayerIds().forEach((id) => safe(() => api.playSound(id, "beep", 0.5, 1)))
+	}
+}
+
+const updateMatch = (now) => {
+	match.seconds++
+	mode.second()
+	for (const id of api.getPlayerIds()) {
+		if (teamOf[id]) {
+			safe(() => checkArea(id, now))
+			safe(() => restoreSkillItem(id))
+		}
+	}
+	const winner = mode.winner(now >= match.endsAt)
+	if (winner) {
+		endMatch(winner, now)
+		return
+	}
+	// 片方のチームが全員抜けたら、残ったチームの勝ちにする
+	const empty = ["red", "blue"].find((team) => match.hadPlayers[team] && teamMembers(team).length === 0)
+	if (!empty) {
+		match.emptySince = null
+	} else if (match.emptySince === null) {
+		match.emptySince = now
+	} else if (now - match.emptySince >= CFG.emptyTeamSec * 1000) {
+		endMatch(teamMembers(enemyOf(empty)).length > 0 ? enemyOf(empty) : "draw", now)
+	}
+}
+
+// 戦場の外へ出た人を、警告してから自陣へ戻す
+const checkArea = (id, now) => {
+	const profile = profileOf(id)
+	const pos = api.getPosition(id)
+	if (!api.isAlive(id) || waitingDeploy.has(id) || inBattlefield(pos, isFlying(id) ? CFG.jetAreaMargin : 0)) {
+		profile.outSince = null
+		return
+	}
+	if (profile.outSince === null) {
+		profile.outSince = now
+	}
+	const left = CFG.outOfAreaSec - Math.floor((now - profile.outSince) / 1000)
+	if (left > 0 && !isBelowField(pos)) {
+		api.sendFlyingMiddleMessage(id, [styled(`戦闘区域に戻ってください 残り${left}秒`, "#ff8f8f")], 100, 900)
+		return
+	}
+	callVehicle("leaveVehicle", id)
+	moveTo(id, baseSpawn(teamOf[id]))
+	deploy(id, now)
+	say(id, "戦闘区域を離れたため、自陣へ戻りました", "#ffcf6b")
+}
+
+// --- 倒した・攻撃した ---
+const onKill = (attacker, victim) => {
+	if (!playing() || !teamOf[attacker] || !teamOf[victim] || teamOf[attacker] === teamOf[victim]) {
+		return
+	}
+	addStats(attacker, { kills: 1, roundKills: 1, coins: CFG.coins.kill })
+	mode.onKill(attacker, victim)
+}
+const isDamageBlocked = (attacker, victim, now) => {
+	if (!match.ready) {
+		return false // 戦場が無いうちは、ふつうのワールドのまま
+	}
+	if (!playing() || !teamOf[victim] || now < profileOf(victim).shieldUntil) {
+		return true
+	}
+	if (attacker === victim) {
+		return false
+	}
+	if (!teamOf[attacker] || teamOf[attacker] === teamOf[victim]) {
+		return true
+	}
+	endShield(attacker)
+	return false
+}
+
+// --- ブロックの設置・採掘・爆発 ---
+const cellKey = (x, y, z) => x + "," + y + "," + z
+// 元の戦場から変わったブロック。"x,y,z" -> { x, y, z, original 元のブロック, kind, at 変わった時刻 }
+//   kind  blast 爆発で壊れた   dug 掘られた   placed プレイヤーが置いた   final 試合が終わり、すぐ直す
+const changedBlocks = new Map()
+const localCell = (x, y, z) => [x - OX, y - OY, z - OZ]
+// 戦場と上空ロビーの範囲
+const inStage = (x, y, z) => {
+	if (!match.ready) {
+		return false
+	}
+	const [lx, ly, lz] = localCell(x, y, z)
+	const { halfX, halfZ, digDepth, lobby } = CFG.map
+	return Math.abs(lx) <= halfX + 1 && Math.abs(lz) <= halfZ + 1 && ly >= -digDepth - 1 && ly <= lobby.y + 7
+}
+// 外周の壁、最下段、上空、復活地点と出撃エリア、旗、NPC の足元。だれにも、どの爆発でも変えられない
+const isProtected = (x, y, z) => {
+	const [lx, ly, lz] = localCell(x, y, z)
+	const { halfX, halfZ, digDepth, clearHeight, base } = CFG.map
+	if (Math.abs(lx) >= halfX || Math.abs(lz) >= halfZ || ly <= -digDepth || ly > clearHeight) {
+		return true
+	}
+	if (ly >= -2 && base.safe.some(({ x1, x2, z1, z2 }) => -Math.abs(lx) >= x1 && -Math.abs(lx) <= x2 && lz >= z1 && lz <= z2)) {
+		return true
+	}
+	const inFlag = flags.some(({ pos: [fx, fy, fz] }) => {
+		const [dx, dy, dz] = [lx - fx, ly - fy, lz - fz]
+		return Math.abs(dz) <= 1 && dy >= -2 && dy <= FLAG_POLE + 1 && dx >= -1 && dx <= (dy >= FLAG_POLE - 2 ? 4 : 1)
+	})
+	return inFlag || npcs.some(({ pos: [nx, ny, nz] }) => Math.abs(lx - nx) <= 1 && Math.abs(lz - nz) <= 1 && ly >= ny - 1 && ly <= ny + 3)
+}
+const isFull = (x, y, z) => changedBlocks.size >= CFG.blocks.maxChanged && !changedBlocks.has(cellKey(x, y, z))
+
+// プレイヤーがブロックを変えられない理由。変えられるなら ""
+const changeRefusal = (id, x, y, z) => {
+	if (!inStage(x, y, z) || (!playing() && isAdmin(id))) {
+		return "" // 管理者は、試合の外でなら戦場に手を加えられる
+	}
+	if (!playing() || !teamOf[id] || !CFG.blocks.playersCanBuild) {
+		return playing() ? "ブロックの設置と破壊は、いま使えません" : "ブロックを変えられるのは試合中だけです"
+	}
+	if (inVehicle(id)) {
+		return "乗り物から降りてから作業してください"
+	}
+	if (isProtected(x, y, z)) {
+		return "ここは復活地点・旗・NPC などを守るため、変えられません"
+	}
+	return isFull(x, y, z) ? "戦場で変わったブロックが上限に達しました。自動修復が進むまで待ってください" : ""
+}
+const explainRefusal = (id, reason, now) => {
+	const profile = profileOf(id)
+	if (now - (profile.blockNoticeAt || 0) > 3000) {
+		profile.blockNoticeAt = now
+		say(id, reason, "#ffcf6b")
+	}
+}
+// 掘ったブロックは地面に落とさず、そのまま持ち物に入れて資材にする
+const takeDugBlock = (id, item) => {
+	if (item && api.giveItem(id, item, 1) > 0) {
+		profileOf(id).keepNames.add(item)
+	}
+}
+
+const blastResist = (name) => (BLAST_RESIST.find(([word]) => name.includes(word)) || ["", 0])[1]
+// 本物の爆発は1ブロックずつ届くので、硬いブロックほど壊れにくいよう確率で決める
+const canBlastBreak = (x, y, z, name) => {
+	if (!inStage(x, y, z)) {
+		return true
+	}
+	return playing() && CFG.blocks.blastBreaks && !isProtected(x, y, z) && !isFull(x, y, z) && Math.random() < 1 - blastResist(name) * 0.25
+}
+const breakBlock = (x, y, z, name) => {
+	noteChange(x, y, z, name, "Air", "blast")
+	api.setBlock(x, y, z, "Air")
+}
+// 兵器の爆発。地面には、戦車でも抜け出せる坂のついたすり鉢状の穴を開ける
+const blastBlocks = ([cx, cy, cz], radius) => {
+	const reach = Math.ceil(radius)
+	for (let dx = -reach; dx <= reach; dx++) {
+		for (let dz = -reach; dz <= reach; dz++) {
+			for (let dy = -reach; dy <= reach; dy++) {
+				const distance = dy < 0 ? Math.hypot(dx, dz) - dy : Math.hypot(dx, dy, dz)
+				if (distance > radius + 0.3) {
+					continue
+				}
+				const [x, y, z] = [cx + dx, cy + dy, cz + dz]
+				const name = api.getBlock(x, y, z)
+				if (name === "Air" || name === "Unloaded" || distance > radius - blastResist(name) + 0.3 || !inStage(x, y, z) || isProtected(x, y, z) || isFull(x, y, z)) {
+					continue
+				}
+				breakBlock(x, y, z, name)
+			}
+		}
+	}
+}
+// 兵器コードから呼ばれる。戦場があるときは、ブロックの破壊をこちらで引き受けて true を返す
+globalThis.blastWarBlocks = (center, radius) => {
+	if (match.ready && playing() && CFG.blocks.blastBreaks && radius > 0) {
+		safe(() => blastBlocks(center.map(Math.floor), radius))
+	}
+	return match.ready
+}
+// 戦車が土のうや木箱に乗り上げたときに呼ばれる。踏みつぶせたら true
+globalThis.crushWarBlock = (x, y, z) => safe(() => {
+	const canCrush = (name) => CFG.blocks.tankCrushes.some((word) => name.includes(word))
+	const name = api.getBlock(x, y, z)
+	if (!playing() || !canCrush(name) || !inStage(x, y, z) || isProtected(x, y, z) || isFull(x, y, z)) {
+		return false
+	}
+	breakBlock(x, y, z, name)
+	if (name.includes("Log")) {
+		// 幹を倒したら、上に残る幹と葉も一緒に片付ける
+		for (let dy = 1; dy <= 7; dy++) {
+			for (let dx = -2; dx <= 2; dx++) {
+				for (let dz = -2; dz <= 2; dz++) {
+					const part = api.getBlock(x + dx, y + dy, z + dz)
+					if (part.includes("Leaves") || (dx === 0 && dz === 0 && part.includes("Log"))) {
+						breakBlock(x + dx, y + dy, z + dz, part)
+					}
+				}
+			}
+		}
+	}
+	return true
+}, false)
+
+// --- 戦場の自動修復 ---
+const TILE = 8 // 壊れた場所を保存するときの、1区画の幅
+const damagedTiles = new Set() // 試合の間に変わったことのある区画の番号
+const repairQueue = [] // これから直すブロック
+let restoreGroups = [] // World Code の保存し直しで控えを失った区画の、設計図からの建て直し
+let savedDamage = ""
+let damageSavedAt = 0
+
+const tileOf = (lx, lz) => Math.floor((lx + CFG.map.halfX + 1) / TILE) * 100 + Math.floor((lz + CFG.map.halfZ + 1) / TILE)
+const noteChange = (x, y, z, from, to, kind) => {
+	const key = cellKey(x, y, z)
+	const cell = changedBlocks.get(key)
+	const original = cell ? cell.original : from
+	if (to === original) {
+		changedBlocks.delete(key)
+		return
+	}
+	changedBlocks.set(key, { x, y, z, original, kind, at: api.now() })
+	const [lx, , lz] = localCell(x, y, z)
+	damagedTiles.add(tileOf(lx, lz))
+}
+// 試合の区切りで、置かれたブロックも含めて全部を元に戻し始める
+const repairStage = () => {
+	for (const cell of changedBlocks.values()) {
+		cell.kind = "final"
+	}
+	repairQueue.length = 0
+}
+const isRepairDue = ({ kind, at }, now) => {
+	const wait = { blast: CFG.repair.blastSec, dug: CFG.repair.dugSec }[kind] || 0
+	return kind === "final" || (wait > 0 && now - at >= wait * 1000)
+}
+// 毎秒、直す時期が来たブロックを下から順に並べる
+const planRepairs = (now) => {
+	if (repairQueue.length === 0 && changedBlocks.size > 0) {
+		for (const cell of changedBlocks.values()) {
+			if (isRepairDue(cell, now)) {
+				repairQueue.push(cell)
+			}
+		}
+		repairQueue.sort((a, b) => b.y - a.y) // 後ろから取り出す
+	}
+	if (changedBlocks.size === 0 && restoreGroups.length === 0) {
+		damagedTiles.clear()
+	}
+	const text = [...damagedTiles].join(",")
+	if (text !== savedDamage && now - damageSavedAt >= 5000) {
+		savedDamage = text
+		damageSavedAt = now
+		safe(() => api.setLobbyDbValue(DB_DAMAGE, text))
+	}
+}
+// 人や乗り物を埋めてしまわないように、近くにだれかいる所は後回しにする
+const isOccupied = ({ x, y, z, kind }, positions) => {
+	const range = kind === "dug" ? CFG.repair.dugKeepRange : 2
+	const center = [x + 0.5, y + 0.5, z + 0.5]
+	return positions.some((pos) => flatDistance(pos, center) < range && Math.abs(pos[1] + 0.9 - center[1]) < range + 1) ||
+		(kind !== "final" && !!callVehicle("isVehicleNear", center, 5))
+}
+const tickRepairs = () => {
+	restoreTiles()
+	if (repairQueue.length === 0) {
+		return
+	}
+	const now = api.now()
+	const positions = api.getPlayerIds().map((id) => api.getPosition(id))
+	const limit = playing() ? CFG.repair.blocksPerTick : CFG.repair.finalBlocksPerTick
+	for (let n = 0; n < limit && repairQueue.length > 0; n++) {
+		const cell = repairQueue.pop()
+		const { x, y, z, original } = cell
+		const key = cellKey(x, y, z)
+		// 並べたあとで、また掘られたり置かれたりした所は飛ばす
+		if (changedBlocks.get(key) !== cell || !isRepairDue(cell, now) || !api.isBlockInLoadedChunk(x, y, z)) {
+			continue
+		}
+		if (isOccupied(cell, positions)) {
+			cell.at += 5000
+			continue
+		}
+		api.setBlock(x, y, z, original)
+		changedBlocks.delete(key)
+	}
+}
+// 控えを失った区画を、読み込まれた所から1組ずつ設計図どおりに建て直す
+const restoreTiles = () => {
+	const i = restoreGroups.findIndex((jobs) => jobs.every(({ from: [x, y, z] }) => api.isBlockInLoadedChunk(x, y, z)))
+	if (i >= 0) {
+		restoreGroups[i].forEach(({ from, to, block }) => api.setBlockRect(from, to, block))
+		restoreGroups.splice(i, 1)
+		flags.forEach((flag) => (flag.painted = ""))
+	}
+}
+const forgetDamage = () => {
+	changedBlocks.clear()
+	damagedTiles.clear()
+	repairQueue.length = 0
+	restoreGroups = []
+}
+const loadDamage = () => {
+	const text = String(safe(() => api.getLobbyDbValue(DB_DAMAGE), "") || "")
+	const tiles = text.split(",").filter(Boolean).map(Number).filter(Number.isInteger)
+	if (!match.ready || tiles.length === 0) {
+		return
+	}
+	savedDamage = text
+	tiles.forEach((tile) => damagedTiles.add(tile))
+	const { halfX, halfZ, lobby } = CFG.map
+	const parts = []
+	for (const [x1, y1, z1, x2, y2, z2, block] of createPlan()) {
+		if (y1 >= lobby.y) {
+			continue
+		}
+		for (const tile of tiles) {
+			const left = Math.floor(tile / 100) * TILE - halfX - 1
+			const near = (tile % 100) * TILE - halfZ - 1
+			const part = [Math.max(x1, left), y1, Math.max(z1, near), Math.min(x2, left + TILE - 1), y2, Math.min(z2, near + TILE - 1), block]
+			if (part[0] <= part[3] && part[2] <= part[5]) {
+				parts.push(part)
+			}
+		}
+	}
+	restoreGroups = groupJobs(parts)
+}
+
+// ============================================================================
+// 9. 兵器の出撃枠
+// ============================================================================
+// 出撃枠の種類ごとに1つ作る
+const createSortieDesk = ({ label, unit = "機", settings, zoneName, inZone }) => {
+	const active = new Map() // 出撃中のプレイヤーID -> チーム
+	const readyAt = new Map() // プレイヤーID -> 次に出撃できる時刻
+	return {
+		// 出撃できない理由。出撃できるなら ""
+		refusal(id) {
+			const team = teamOf[id]
+			if (!match.ready) {
+				return ""
+			}
+			if (!playing() || !team) {
+				return `${label}は試合中だけ出撃できます`
+			}
+			const wait = Math.ceil(((readyAt.get(id) || 0) - api.now()) / 1000)
+			if (wait > 0) {
+				return `${label}を整備中です。残り${wait}秒`
+			}
+			if ([...active].filter(([other, side]) => other !== id && side === team).length >= settings.maxPerTeam) {
+				return `${label}は1チーム同時に${settings.maxPerTeam}${unit}までです`
+			}
+			return inZone(id, team) ? "" : `${label}は自陣の${zoneName}から出撃できます`
+		},
+		spawned(id) {
+			if (teamOf[id]) {
+				active.set(id, teamOf[id])
+			}
+		},
+		lost(id, destroyed) {
+			if (active.delete(id) && destroyed) {
+				readyAt.set(id, api.now() + settings.lostCooldownSec * 1000)
+			}
+		},
+		reset() {
+			active.clear()
+			readyAt.clear()
+		},
+	}
+}
+const inBaseZone = (id, team, { x1, x2, z1, z2 }, margin) => {
+	const [x, , z] = forTeam(team, toLocal(api.getPosition(id)))
+	return x >= x1 - margin && x <= x2 + margin && z >= z1 - margin && z <= z2 + margin
+}
+const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, team, CFG.map.base.runway, 8)
+const desks = {
+	jet: createSortieDesk({ label: "戦闘機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
+	transport: createSortieDesk({ label: "輸送機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
+	tank: createSortieDesk({
+		label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
+		inZone: (id, team) => inBaseZone(id, team, CFG.map.base.motorPool, 4),
+	}),
+}
+const deskOf = (group) => desks[group] || desks.jet
+const resetSorties = () => Object.values(desks).forEach((desk) => desk.reset())
+const launch = (id, key) => {
+	const { group } = SORTIES[key]
+	const { jetPad, transportPad, tankPads } = CFG.map.base
+	const refusal = inVehicle(id) ? "もう乗り物に乗っています" : deskOf(group).refusal(id)
+	if (refusal) {
+		say(id, refusal, "#ffcf6b")
+	} else if (typeof globalThis.launchJetAt !== "function") {
+		say(id, "兵器のコード（jet_fighter.js）が入っていません", "#ffcf6b")
+	} else if (match.ready && teamOf[id]) {
+		const pads = group === "tank" ? tankPads : [group === "transport" ? transportPad : jetPad]
+		callVehicle("launchJetAt", id, pads.map((pad) => standAt(forTeam(teamOf[id], pad))), facingEnemy(teamOf[id]), key)
+	}
+}
+
+// 兵器コードから使う関数。group は jet / transport / tank
+globalThis.getWarTeam = (id) => teamOf[id]
+globalThis.canSpawnWarJet = (id, group) => deskOf(group).refusal(id) === ""
+globalThis.getWarJetRefusal = (id, group) => deskOf(group).refusal(id)
+globalThis.onWarJetSpawned = (id, group) => {
+	deskOf(group).spawned(id)
+	if (group === "transport" && teamOf[id]) {
+		for (const ally of teamMembers(teamOf[id])) {
+			if (ally !== id) {
+				say(ally, `${api.getEntityName(id)} が輸送機を出しました。滑走路の先で右クリックすると乗れます`, "#8fd3ff")
+			}
+		}
+	}
+}
+globalThis.onWarJetLost = (id, destroyed, group) => deskOf(group).lost(id, destroyed)
+globalThis.onWarVehicleDestroyed = (attacker) => {
+	if (playing() && teamOf[attacker]) {
+		addStats(attacker, { vehicles: 1, coins: CFG.coins.vehicle })
+		say(attacker, `敵の兵器を撃破しました。コイン +${CFG.coins.vehicle}`, "#ffd27a")
+	}
+}
+globalThis.getWarHudRows = (id) => (playing() && teamOf[id] ? matchRows() : [])
+
+// ============================================================================
+// 10. 画面表示
+// ============================================================================
+// 前回と同じ内容なら送らない
+const show = (id, key, value, send) => {
+	const { shown } = profileOf(id)
+	const text = JSON.stringify(value)
+	if (shown[key] !== text) {
+		shown[key] = text
+		send(value)
+	}
+}
+const showOption = (id, option, value) => show(id, option, value, (v) => api.setClientOption(id, option, v))
+
+const matchRows = () => [
+	["残り時間  " + clock(Math.max(0, Math.ceil((match.endsAt - api.now()) / 1000))), "#ffffff"],
+	[`チケット  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
+	[mode.status().map((part) => part.str).join(""), "#ffffff"],
+]
+const hudText = (id, now) => {
+	const profile = profileOf(id)
+	const line = (str, color) => styled(str + "\n", color || "#ffffff")
+	const title = line("MODERN WARFARE", "#ffd27a")
+	const coins = styled(`コイン  ${profile.coins}`, "#ffd86b")
+	const kit = CLASSES[profile.classId].name
+	if (builder.running) {
+		return [title, line(`戦場を建築中  ${builder.percent()}%`), coins]
+	}
+	if (!match.ready) {
+		return builder.place
+			? [title, line("戦場が広い新しい形になりました"), line("管理者が !buildwar で建て直せます", "#c8d2dc"), coins]
+			: [title, line("戦場がまだありません"), line("管理者が !buildwar here で建築できます", "#c8d2dc"), coins]
+	}
+	if (match.phase === "result") {
+		return [title, line(match.result, "#ffd27a"), line(`赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`), coins]
+	}
+	if (!playing() || !teamOf[id]) {
+		const count = api.getPlayerIds().length
+		const state = match.startAt === null
+			? `参加者を待っています  ${count} / ${CFG.minPlayers}`
+			: `開始まで  ${Math.max(0, Math.ceil((match.startAt - now) / 1000))}秒`
+		const myVote = votes.get(id)
+		return [
+			title, line(state),
+			line("次のモードの投票", "#ffd27a"),
+			...Object.entries(MODES).map(([key, { name }]) => line(`${name}  ${voteCount(key)}票${key === myVote ? "  投票済み" : ""}`, key === myVote ? "#8fe388" : "#ffffff")),
+			line("兵科  " + kit), line("称号  " + TITLES[profile.title].name, TITLES[profile.title].color),
+			line("NPC か Bキーのショップで変更", "#c8d2dc"),
+			line(`通算キル ${profile.kills}  占領 ${profile.captures}  勝利 ${profile.wins}`), coins,
+		]
+	}
+	const team = TEAMS[teamOf[id]]
+	const { red, blue } = match.tickets
+	const rallyLeft = Math.ceil((match.rallyUntil[teamOf[id]] - now) / 1000)
+	return [
+		title,
+		line("残り時間  " + clock(Math.max(0, Math.ceil((match.endsAt - now) / 1000)))),
+		styled("赤 ", TEAMS.red.color), styled(String(red), TEAMS.red.color), styled("  対  ", "#ffffff"), line(`青 ${blue}`, TEAMS.blue.color),
+		...mode.status(), line(""),
+		line(`${team.name}  ${kit}`, team.color),
+		...(rallyLeft > 0 ? [line(`ラリー中  残り${rallyLeft}秒`, "#8fe388")] : []),
+		line(`キル ${profile.roundKills}  占領 ${profile.roundCaptures}`),
+		coins,
+	]
+}
+const LEADERBOARD = {
+	name: { displayName: "名前", sortPriority: 0 },
+	team: { displayName: "チーム", sortPriority: 1 },
+	title: { displayName: "称号", sortPriority: 2 },
+	kit: { displayName: "兵科", sortPriority: 3 },
+	kills: { displayName: "キル", sortPriority: 4 },
+	captures: { displayName: "占領", sortPriority: 5 },
+	wins: { displayName: "勝利", sortPriority: 6 },
+	coins: { displayName: "コイン", sortPriority: 7 },
+}
+const updateScreen = (id, now) => {
+	const profile = profileOf(id)
+	const active = playing() && !!teamOf[id]
+	if (inVehicle(id)) {
+		delete profile.shown.RightInfoText // 搭乗中は兵器側が使う。降りたら書き直す
+	} else {
+		showOption(id, "RightInfoText", hudText(id, now))
+	}
+	if (active) {
+		showOption(id, "secsToRespawn", mode.respawnSec(teamOf[id], now))
+	}
+	showOption(id, "middleTextTop", active ? mode.topText(id) : "")
+	showOption(id, "middleTextUpper", match.phase === "result" ? match.result : "")
+	const target = active && api.isAlive(id) ? mode.target(id) : null
+	show(id, "arrow", target, (goal) => {
+		if (goal) {
+			api.setDirectionArrow(id, ARROW_ID, goal.pos, goal.text, true, { color: goal.color })
+		} else {
+			api.clearDirectionArrow(id, ARROW_ID)
+		}
+	})
+	// 試合中はその試合の成績、ロビーでは通算の成績を並べる
+	const team = TEAMS[teamOf[id]]
+	const values = {
+		team: team ? team.short : "-", title: TITLES[profile.title].name, kit: CLASSES[profile.classId].name,
+		kills: team ? profile.roundKills : profile.kills, captures: team ? profile.roundCaptures : profile.captures,
+		wins: profile.wins, coins: profile.coins,
+	}
+	show(id, "board", values, (v) => api.setTargetedPlayerSettingForEveryone(id, "lobbyLeaderboardValues", v, true))
+	showTitleShop(id)
+}
+
+// ============================================================================
+// 11. NPC
+// ============================================================================
+// メッシュの枠を節約するため、ロビーの3人はロビーにいる間だけ、基地と拠点のNPCは試合の間だけ出す
+const LOBBY_BOOTHS = [
+	{ name: "モード投票", prompt: "次のモードに投票する", x: 0, color: "Yellow Concrete", head: "general", action: "vote" },
+	{ name: "KIT変更（兵科）", prompt: "兵科を選ぶ", x: -8, color: "Green Concrete", head: "trader_black", action: "class" },
+	{ name: "称号変更", prompt: "称号を選ぶ", x: 8, color: "Orange Concrete", head: "wizard", action: "title" },
+]
+const npcs = [
+	...LOBBY_BOOTHS.map((booth) => ({ ...booth, inLobby: true, pos: [booth.x, CFG.map.lobby.y, 3 - CFG.map.lobby.half], face: [0, 0, 1] })),
+	...["red", "blue"].flatMap((team) => [
+		{ team, name: "補給NPC（物資・兵科）", prompt: "ブロックやアイテムを買う・兵科を選ぶ", pos: forTeam(team, CFG.map.base.supplyNpc), face: [-TEAMS[team].side, 0, 0], action: "supply" },
+		{ team, name: "航空機 出撃受付", prompt: "乗る機体を選ぶ", pos: forTeam(team, CFG.map.base.jetNpc), face: [0, 0, 1], action: "sortie" },
+		{ team, name: "戦車 出撃受付", prompt: "戦車で出撃する", pos: forTeam(team, CFG.map.base.tankNpc), face: [0, 0, 1], action: "tank" },
+	]),
+	// 占領しているチームだけが使える、拠点の補給NPC
+	...flags.map((flag) => ({
+		flag, name: `拠点${flag.id} 補給NPC`, prompt: "ブロックやアイテムを買う", head: "trader_black", action: "supply",
+		pos: flag.pos.map((v, i) => v + CFG.map.flagNpc[i]), face: [-1, 0, -1],
+	})),
+].map((npc) => ({ ...npc, id: null, retryAt: 0 }))
+let npcsDirty = false
+let npcsSavedAt = 0
+
+const deleteNpc = (npc) => {
+	const { id } = npc
+	npc.id = null
+	if (id !== null) {
+		npcsDirty = true
+		safe(() => api.deleteMeshEntity(id))
+	}
+}
+const updateNpcs = (now) => {
+	for (const npc of npcs) {
+		if (!!npc.inLobby !== (match.phase === "lobby") || (npc.flag && !mode.uses(npc.flag))) {
+			deleteNpc(npc)
+			npc.retryAt = 0
+			continue
+		}
+		if (npc.id !== null || now < npc.retryAt) {
+			continue
+		}
+		npc.retryAt = now + 5000
+		const id = api.attemptCreateMeshEntity("Person", { size: 1, pose: "standing", textures: { head: npc.head || "general" } }, npc.name)
+		if (id === null || id === undefined) {
+			continue
+		}
+		npc.id = id
+		npcsDirty = true
+		const [x, y, z] = standAt(npc.pos)
+		api.setPosition(id, x, y, z)
+		api.setTargetedPlayerSettingForEveryone(id, "lockHeadToBody", true, true)
+		api.setEntityRotation(id, 0, Math.atan2(npc.face[0], npc.face[2]), 0)
+		api.setTargetedPlayerSettingForEveryone(id, "canAttack", false, true)
+		api.setTargetedPlayerSettingForEveryone(id, "interactable", true, true)
+		api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", npc.prompt, true)
+	}
+}
+const removeNpcs = () => {
+	npcs.forEach(deleteNpc)
+	npcsDirty = true
+}
+// World Code を保存し直すと、変数は消えるのに NPC だけ残ることがある。IDを控えておき、次の起動時に消す
+const saveNpcIds = (now) => {
+	npcsDirty = false
+	npcsSavedAt = now
+	safe(() => api.setLobbyDbValue(DB_ENTITIES, JSON.stringify({ t: now, ids: npcs.map((n) => n.id).filter((id) => id !== null) })))
+}
+const removeOldNpcs = (now) => {
+	const saved = safe(() => JSON.parse(api.getLobbyDbValue(DB_ENTITIES) || "null"), null)
+	// 古い記録は別の起動のもので、IDが別の物を指しうるので使わない
+	if (saved && Array.isArray(saved.ids) && now - saved.t < 180000) {
+		saved.ids.forEach((id) => safe(() => api.deleteMeshEntity(id)))
+	}
+}
+const NPC_SHOPS = { class: SHOP_CLASS, vote: SHOP_VOTE, title: SHOP_TITLE, sortie: SHOP_SORTIE }
+const useNpc = (id, npc, now) => {
+	const profile = profileOf(id)
+	if (npc.action === "supply") {
+		if (canUseSupply(npc, teamOf[id])) {
+			api.openShop(id, false, SHOP_SUPPLY)
+		} else if (now >= profile.npcReadyAt) {
+			profile.npcReadyAt = now + 1000
+			say(id, npc.flag ? `拠点${npc.flag.id}を占領すると、ここで物資を買えます` : "敵チームの補給NPCは使えません", "#ffcf6b")
+		}
+		return
+	}
+	if (NPC_SHOPS[npc.action]) {
+		api.openShop(id, false, NPC_SHOPS[npc.action])
+		return
+	}
+	// 押しっぱなしで何度も呼ばれるので、1秒に1回だけ受け付ける
+	if (now >= profile.npcReadyAt) {
+		profile.npcReadyAt = now + 1000
+		launch(id, npc.action)
+	}
+}
+
+// ============================================================================
+// 12. 戦場の設計図
+// ============================================================================
+// [x1, y1, z1, x2, y2, z2, ブロック] を並べる。座標は origin からのずれで、y = 0 が地面のブロック
+const createPlan = () => {
+	const jobs = []
+	const { halfX, halfZ, clearHeight, digDepth, lobby, base } = CFG.map
+	const { front } = base
+	const fill = (x1, y1, z1, x2, y2, z2, block) =>
+		jobs.push([Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2), Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2), block])
+	// 左右反対の場所にも同じ物を作り、両チームの条件をそろえる
+	const both = (x1, y1, z1, x2, y2, z2, block, blueBlock) => {
+		fill(x1, y1, z1, x2, y2, z2, block)
+		fill(-x1, y1, z1, -x2, y2, z2, blueBlock || block)
+	}
+	// (dx, dz) を原点として置く
+	const at = (put, dx, dz) => (x1, y1, z1, x2, y2, z2, ...blocks) => put(x1 + dx, y1, z1 + dz, x2 + dx, y2, z2 + dz, ...blocks)
+	const walls = (put, x1, y1, z1, x2, y2, z2, block, blueBlock) => {
+		put(x1, y1, z1, x2, y2, z1, block, blueBlock)
+		put(x1, y1, z2, x2, y2, z2, block, blueBlock)
+		put(x1, y1, z1, x1, y2, z2, block, blueBlock)
+		put(x2, y1, z1, x2, y2, z2, block, blueBlock)
+	}
+	const SANDBAG = "Sandstone"
+	const sandbags = (put, x1, z1, x2, z2, y = 1) => {
+		put(x1, y, z1, x2, y, z2, SANDBAG)
+		// 両端を1段高くして、隠れる所と撃つ所を作る
+		put(x1, y + 1, z1, x1, y + 1, z1, "Smooth Sandstone")
+		put(x2, y + 1, z2, x2, y + 1, z2, "Smooth Sandstone")
+	}
+	// 1段ずつ跳んで上る階段。dx, dz の向きへ steps 段
+	const stairs = (put, x, y, z, dx, dz, steps, block) => {
+		for (let i = 0; i < steps; i++) {
+			put(x + dx * i, y, z + dz * i, x + dx * i, y + i, z + dz * i, block)
+		}
+	}
+	const circle = (put, cx, cz, r, y, block) => {
+		for (let dz = -r; dz <= r; dz++) {
+			const w = Math.round(Math.sqrt(r * r - dz * dz))
+			put(cx - w, y, cz + dz, cx + w, y, cz + dz, block)
+		}
+	}
+
+	const ground = () => {
+		// 空にする作業は、4段ずつに分けて軽くする
+		for (let y = 1; y <= clearHeight; y += 4) {
+			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, clearHeight), halfZ, "Air")
+		}
+		// 塹壕や防空壕を掘れるよう、地面の下を厚くしておく
+		fill(-halfX, -digDepth, -halfZ, halfX, -4, halfZ, "Stone")
+		fill(-halfX, -3, -halfZ, halfX, -1, halfZ, "Dirt")
+		fill(-halfX, 0, -halfZ, halfX, 0, halfZ, "Grass Block")
+		// 外周の壁
+		walls(fill, -halfX, 1, -halfZ, halfX, 5, halfZ, "Stone Bricks")
+		walls(fill, -halfX, 6, -halfZ, halfX, 6, halfZ, "Light Gray Concrete")
+		// 両方の基地を結ぶ道と、そこから各拠点へ入る道。南は滑走路の先から拠点Bへ続く
+		both(front, 0, -3, 0, 0, 3, "Gravel")
+		both(-61, 0, -20, -55, 0, -4, "Gravel")
+		fill(-3, 0, 4, 3, 0, 15, "Gravel")
+		both(-103, 0, 43, -29, 0, 47, "Gravel")
+	}
+
+	// 赤の基地と、左右反対の青の基地。基地の中の座標は、正面の壁を x = 0 として書く
+	const bases = () => {
+		const put = at(both, front, 0)
+		put(-25, 0, -36, -1, 0, 52, "Light Gray Concrete")
+		// 正面の低い壁。中央の門、滑走路の前、車両エリアの前は開けておく
+		for (const [z1, z2] of [[1 - halfZ, -36], [-16, -6], [6, 36], [53, halfZ - 1]]) {
+			put(0, 1, z1, 0, 3, z2, "White Concrete")
+			put(0, 4, z1, 0, 4, z2, "Red Concrete", "Blue Concrete")
+		}
+		sandbags(put, 4, -9, 4, -6)
+		sandbags(put, 4, 6, 4, 9)
+
+		// 司令部（復活する建物）
+		put(-24, 0, -10, -10, 0, 10, "Smooth Stone")
+		walls(put, -24, 1, -10, -10, 5, 10, "White Concrete")
+		walls(put, -24, 6, -10, -10, 6, 10, "Red Concrete", "Blue Concrete")
+		put(-24, 6, -10, -10, 6, 10, "Red Concrete", "Blue Concrete")
+		put(-23, 6, -9, -11, 6, 9, "Light Gray Concrete")
+		walls(put, -24, 7, -10, -10, 7, 10, "Stone Bricks")
+		put(-10, 1, -2, -10, 3, 2, "Air")
+		put(-20, 1, -10, -18, 3, -10, "Air")
+		put(-20, 1, 10, -18, 3, 10, "Air")
+		for (const z of [-7, 5]) {
+			put(-10, 2, z, -10, 3, z + 2, "Glass")
+		}
+		put(-22, 0, -1, -11, 0, 1, "Red Concrete", "Blue Concrete")
+		for (const z of [-8, 8]) {
+			put(-23, 1, z, -23, 2, z, "Crate")
+			put(-17, 5, z, -17, 5, z, "Glow Lamp")
+		}
+		const [nx, , nz] = base.supplyNpc
+		both(nx, 1, nz, nx, 1, nz, "Red Concrete", "Blue Concrete")
+
+		// 滑走路
+		const { x1, x2, z1, z2 } = base.runway
+		both(x1, 0, z1, x2, 0, z2, "Black Concrete")
+		both(x1, 0, z1 - 1, x2, 0, z1 - 1, "Yellow Concrete")
+		both(x1, 0, z2 + 1, x2, 0, z2 + 1, "Yellow Concrete")
+		const mid = Math.floor((z1 + z2) / 2)
+		for (let x = x1 + 6; x < x2 - 4; x += 5) {
+			both(x, 0, mid, x + 2, 0, mid + 1, "White Concrete")
+		}
+		for (const z of [z1 + 1, z1 + 3, z2 - 3, z2 - 1]) {
+			both(x1 + 1, 0, z, x1 + 3, 0, z, "White Concrete")
+			both(x2 - 3, 0, z, x2 - 1, 0, z, "White Concrete")
+		}
+		const [jx, , jz] = base.jetNpc
+		both(jx - 1, 1, jz, jx + 1, 1, jz, "Yellow Concrete")
+
+		// 管制塔
+		walls(put, -24, 1, 28, -20, 9, 32, "White Concrete")
+		put(-25, 10, 27, -19, 10, 33, "Light Gray Concrete")
+		walls(put, -24, 11, 28, -20, 12, 32, "Glass")
+		put(-25, 13, 27, -19, 13, 33, "Red Concrete", "Blue Concrete")
+		put(-22, 14, 30, -22, 17, 30, "Block of Iron")
+
+		// 車両出撃エリア。奥の1両分だけ屋根がある
+		const pool = base.motorPool
+		both(pool.x1, 0, pool.z1, pool.x2, 0, pool.z2, "Gray Concrete")
+		for (const x of [pool.x1, pool.x1 + 8, pool.x2]) {
+			both(x, 0, pool.z1, x, 0, pool.z2, "Yellow Concrete")
+		}
+		for (const x of [pool.x1, pool.x2]) {
+			both(x, 1, pool.z1, x, 5, pool.z1, "Block of Iron")
+			both(x, 1, pool.z1 + 8, x, 5, pool.z1 + 8, "Block of Iron")
+		}
+		both(pool.x1 - 1, 6, pool.z1 - 1, pool.x2 + 1, 6, pool.z1 + 9, "Green Concrete")
+
+		// 格納庫（滑走路の南）と、北の兵舎
+		put(-24, 0, 58, -6, 0, 74, "Light Gray Concrete")
+		walls(put, -24, 1, 58, -6, 7, 74, "Smooth Stone")
+		put(-22, 1, 58, -8, 6, 58, "Air")
+		put(-24, 8, 58, -6, 8, 74, "Red Concrete", "Blue Concrete")
+		put(-23, 8, 60, -7, 8, 72, "Gray Concrete")
+		put(-22, 1, 71, -19, 2, 72, "Crate")
+		put(-11, 1, 70, -8, 1, 72, "Hollow Crate")
+		for (const z of [-54, -72]) {
+			put(-23, 0, z, -9, 0, z + 9, "Smooth Stone")
+			walls(put, -23, 1, z, -9, 4, z + 9, "Green Concrete")
+			put(-23, 5, z, -9, 5, z + 9, "Green Concrete")
+			put(-17, 1, z + 9, -15, 3, z + 9, "Air")
+			put(-9, 1, z + 4, -9, 3, z + 5, "Air")
+			put(-21, 2, z + 9, -20, 3, z + 9, "Glass")
+			put(-12, 2, z + 9, -11, 3, z + 9, "Glass")
+			put(-17, 4, z + 5, -16, 4, z + 5, "Glow Lamp")
+		}
+	}
+
+	// 四角い建物。窓と出入口を壁に開け、ruin のときは角と屋根を崩す
+	const house = (put, x1, z1, x2, z2, floors, wall, ruin) => {
+		const cx = Math.floor((x1 + x2) / 2)
+		const cz = Math.floor((z1 + z2) / 2)
+		put(x1, 0, z1, x2, 0, z2, "Smooth Stone")
+		for (let f = 0; f < floors; f++) {
+			const y = f * 5
+			walls(put, x1, y + 1, z1, x2, y + 4, z2, wall)
+			put(x1, y + 5, z1, x2, y + 5, z2, "Light Gray Concrete")
+			// 窓。1階は撃ち合える高さの穴、2階から上も同じ並び
+			for (let x = x1 + 2; x <= x2 - 3; x += 4) {
+				put(x, y + 2, z1, x + 1, y + 3, z1, "Air")
+				put(x, y + 2, z2, x + 1, y + 3, z2, "Air")
+			}
+			for (let z = z1 + 2; z <= z2 - 3; z += 4) {
+				put(x1, y + 2, z, x1, y + 3, z + 1, "Air")
+				put(x2, y + 2, z, x2, y + 3, z + 1, "Air")
+			}
+			// 上の階への階段。1階ごとに置く側を変え、頭がぶつからないよう天井を開ける
+			const sz = f % 2 ? z2 - 1 : z1 + 1
+			put(x1 + 3, y + 5, sz, x1 + 6, y + 5, sz, "Air")
+			stairs(put, x1 + 3, y + 1, sz, 1, 0, 4, "Stone Bricks")
+		}
+		// 出入口は四方に開け、袋小路を作らない
+		put(cx, 1, z1, cx + 1, 3, z1, "Air")
+		put(cx, 1, z2, cx + 1, 3, z2, "Air")
+		put(x1, 1, cz, x1, 3, cz + 1, "Air")
+		put(x2, 1, cz, x2, 3, cz + 1, "Air")
+		const top = floors * 5
+		if (!ruin) {
+			walls(put, x1, top + 1, z1, x2, top + 1, z2, wall)
+			return
+		}
+		put(x2 - 2, top - 2, z2 - 3, x2, top, z2, "Air")
+		put(x2 - 1, top - 4, z2 - 1, x2, top - 3, z2, "Air")
+		put(x1, top - 1, z2 - 2, x1 + 1, top, z2, "Air")
+		put(x2 - 2, top - 1, z1, x2, top, z1 + 1, "Air")
+		put(x2 - 1, 1, z2 + 1, x2 + 1, 1, z2 + 2, "Cracked Stone Bricks")
+		put(x2, 2, z2 + 1, x2, 2, z2 + 1, "Messy Stone")
+		put(cx + 3, 1, cz - 1, cx + 3, 1, cz, "Cracked Stone Bricks")
+	}
+
+	const flagStand = ({ pos: [x, y, z] }) => {
+		fill(x - 1, y, z - 1, x + 1, y, z + 1, "Smooth Stone")
+		fill(x, y + 1, z, x, y + FLAG_POLE, z, "Block of Iron")
+	}
+
+	// 拠点A : 市街地廃墟。座標は旗を原点として書く
+	const city = () => {
+		const { pos: [cx, , cz], radius } = CFG.map.flags[0]
+		const put = at(fill, cx, cz)
+		put(-46, 0, -33, 46, 0, 29, "Gray Concrete")
+		circle(put, 0, 0, radius, 0, "Stone Bricks")
+		for (const [x1, z1, x2, z2, floors, wall, ruin] of CITY_HOUSES) {
+			house(put, x1, z1, x2, z2, floors, wall, ruin)
+		}
+		// 広場を囲む土嚢と、崩れた壁。角は戦車が入れる広さを開ける
+		sandbags(put, -10, -2, -10, 2)
+		sandbags(put, 10, -2, 10, 2)
+		sandbags(put, -2, -10, 2, -10)
+		sandbags(put, -2, 10, 2, 10)
+		put(-5, 1, 4, -5, 2, 5, "Cracked Stone Bricks")
+		put(5, 1, -5, 5, 2, -4, "Cracked Stone Bricks")
+		// 路地の荷物
+		for (const [x, z] of [[-11, -28], [10, -24], [7, 24], [9, 20], [31, -10], [-32, -2], [30, 20], [-32, 24]]) {
+			put(x, 1, z, x + 1, 2, z, "Crate")
+			put(x, 1, z + 1, x, 1, z + 1, "Hollow Crate")
+		}
+	}
+
+	// 拠点B : 中央司令基地。座標は旗を原点として書く
+	const command = () => {
+		const { pos: [cx, , cz], radius } = CFG.map.flags[1]
+		const put = at(fill, cx, cz)
+		// 前後左右の4か所に同じ物を置く
+		const four = (x1, y1, z1, x2, y2, z2, block) => {
+			for (const side of [1, -1]) {
+				put(x1, y1, z1 * side, x2, y2, z2 * side, block)
+				put(-x1, y1, z1 * side, -x2, y2, z2 * side, block)
+			}
+		}
+		put(-28, 0, -28, 28, 0, 28, "Light Gray Concrete")
+		// ヘリポート
+		circle(put, 0, 0, radius + 1, 0, "Yellow Concrete")
+		circle(put, 0, 0, radius, 0, "Gray Concrete")
+		four(5, 0, 0, 6, 0, 6, "White Concrete")
+		four(0, 0, 0, 4, 0, 1, "White Concrete")
+		// 周囲の低い壁。各辺の中央と、角の近くを開ける
+		four(7, 1, 28, 20, 2, 28, "Stone Bricks")
+		four(28, 1, 7, 28, 2, 20, "Stone Bricks")
+		// 手前と奥の指揮所。屋上へ上がれる
+		for (const side of [1, -1]) {
+			const post = (x1, y1, z1, x2, y2, z2, block) => put(x1 * side, y1, z1 * side, x2 * side, y2, z2 * side, block)
+			post(-8, 0, -25, 8, 0, -18, "Smooth Stone")
+			walls(post, -8, 1, -25, 8, 4, -18, "White Concrete")
+			post(-8, 5, -25, 8, 5, -18, "Green Concrete")
+			walls(post, -8, 6, -25, 8, 6, -18, SANDBAG)
+			post(-1, 1, -18, 1, 3, -18, "Air")
+			post(-1, 1, -25, 1, 3, -25, "Air")
+			post(-8, 1, -22, -8, 3, -21, "Air")
+			post(-6, 2, -18, -4, 3, -18, "Air")
+			post(4, 2, -18, 6, 3, -18, "Air")
+			stairs(post, 13, 1, -21, -1, 0, 5, "Stone Bricks")
+			post(8, 6, -21, 8, 6, -21, "Air")
+		}
+		// 四隅の見張り台。塔の内側の縁へ、広場の側から上る
+		for (const [dx, dz] of [[22, 22], [26, 22], [22, 26], [26, 26]]) {
+			four(dx, 1, dz, dx, 7, dz, "Block of Iron")
+		}
+		four(22, 7, 22, 26, 7, 26, "Green Concrete")
+		walls(four, 22, 8, 22, 26, 8, 26, SANDBAG)
+		stairs(four, 22, 1, 15, 0, 1, 7, "Stone Bricks")
+		four(22, 8, 22, 22, 8, 22, "Air")
+		// コンテナと土のう。戦車が左右から入れるよう、間を広く開ける
+		put(-18, 1, 10, -16, 2, 14, "Orange Concrete")
+		put(16, 1, 10, 18, 2, 14, "Blue Concrete")
+		put(-18, 1, -14, -16, 2, -11, "Green Concrete")
+		put(16, 1, -14, 18, 2, -11, "Red Concrete")
+		for (const side of [1, -1]) {
+			sandbags(put, 11 * side, -2, 11 * side, 2)
+			for (const x of [-7, 4]) {
+				sandbags(put, x, 11 * side, x + 3, 11 * side)
+			}
+		}
+	}
+
+	// 拠点C : 丘陵通信基地。6段の高台
+	const hill = () => {
+		const { pos: [cx, , cz], radius } = CFG.map.flags[2]
+		HILL_RADII.forEach((r, i) => {
+			for (const [w, d] of hillSpans(r)) {
+				fill(cx - w, i + 1, cz - d, cx + w, i + 1, cz + d, i > 3 ? "Rocky Dirt" : "Grass Block")
+			}
+		})
+		const top = HILL_RADII.length
+		circle(fill, cx, cz, radius, top, "Andesite Bricks")
+		sandbags(fill, cx - 11, cz - 2, cx - 11, cz + 2, top + 1)
+		sandbags(fill, cx + 11, cz - 2, cx + 11, cz + 2, top + 1)
+		sandbags(fill, cx - 3, cz - 11, cx + 2, cz - 11, top + 1)
+		sandbags(fill, cx - 3, cz + 11, cx + 2, cz + 11, top + 1)
+		fill(cx - 5, top + 1, cz - 5, cx - 4, top + 2, cz - 5, "Stone")
+		fill(cx + 4, top + 1, cz + 5, cx + 5, top + 2, cz + 5, "Stone")
+		// 通信塔。北東の縁に立てる
+		const [tx, tz] = [cx + 9, cz - 9]
+		for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+			fill(tx + dx, top - 2, tz + dz, tx + dx, top + 14, tz + dz, "Block of Iron")
+		}
+		for (let y = top + 4; y <= top + 14; y += 5) {
+			fill(tx - 1, y, tz - 1, tx + 1, y, tz + 1, "White Concrete")
+		}
+		fill(tx, top + 15, tz, tx, top + 19, tz, "Red Concrete")
+		fill(tx - 2, top + 12, tz, tx - 2, top + 13, tz, "White Concrete")
+		fill(tx + 2, top + 9, tz, tx + 2, top + 10, tz, "White Concrete")
+		// 斜面の岩場
+		for (const [dx, dz, block] of [[-19, -8, "Stone"], [-21, 7, "Messy Stone"], [-8, -20, "Andesite"], [10, 20, "Stone"], [20, 8, "Andesite"], [19, -9, "Messy Stone"], [-9, 19, "Stone"]]) {
+			const y = hillHeight(cx + dx, cz + dz)
+			fill(cx + dx, y, cz + dz, cx + dx + 2, y + 2, cz + dz + 1, block)
+			fill(cx + dx + 1, y + 3, cz + dz, cx + dx + 1, y + 3, cz + dz + 1, block)
+		}
+	}
+
+	// 拠点の間の平地。左右に同じ物を置き、丘の周りの空き地だけは別に埋める
+	const midfield = () => {
+		for (const [put, { sandbags: bags, rocks, trucks = [], trees, containers = [], houses }] of [[both, FIELD], [fill, HILL_SIDE]]) {
+			for (const [x, z] of bags) {
+				sandbags(put, x, z, x + 4, z)
+			}
+			for (const [x, z] of rocks) {
+				put(x, 1, z, x + 2, 1, z + 2, "Messy Stone")
+				put(x, 2, z, x + 1, 3, z + 1, "Stone")
+			}
+			for (const [x, z] of trucks) {
+				put(x, 1, z, x + 5, 3, z + 1, "Gray Concrete")
+				put(x, 2, z, x + 1, 2, z + 1, "Air")
+			}
+			for (const [x, z] of trees) {
+				put(x, 1, z, x, 5, z, "Maple Log")
+				put(x - 2, 5, z - 2, x + 2, 6, z + 2, "Maple Leaves")
+				put(x - 1, 7, z - 1, x + 1, 7, z + 1, "Maple Leaves")
+			}
+			// コンテナ置き場。戦車も通れる幅で並べる
+			for (const [x, z, block, high] of containers) {
+				put(x, 1, z, x + 7, 3, z + 2, block)
+				if (high) {
+					put(x, 4, z, x + 7, 6, z + 2, high)
+				}
+			}
+			for (const [x1, z1, x2, z2, floors, wall, ruin] of houses) {
+				house(put, x1, z1, x2, z2, floors, wall, ruin)
+			}
+		}
+	}
+
+	// 上空ロビー。北の壁に、NPC が立つ3つの受付を並べる
+	const skyLobby = () => {
+		const { y, half } = lobby
+		fill(-half, y + 1, -half, half, y + 6, half, "Air")
+		fill(-half, y, -half, half, y, half, "Light Gray Concrete")
+		fill(-half + 1, y, -half + 1, half - 1, y, half - 1, "Glass")
+		walls(fill, -half, y + 1, -half, half, y + 5, half, "Glass")
+		fill(-half, y + 6, -half, half, y + 6, half, "Glass")
+		walls(fill, -half, y + 6, -half, half, y + 6, half, "Light Gray Concrete")
+		for (const x of [-half, half]) {
+			for (const z of [-half, half]) {
+				fill(x, y + 1, z, x, y + 6, z, x < 0 ? "Red Concrete" : "Blue Concrete")
+			}
+		}
+		const back = 1 - half
+		for (const { x, color } of LOBBY_BOOTHS) {
+			fill(x - 3, y, back, x + 3, y, back + 4, "Smooth Stone")
+			fill(x - 1, y, back + 5, x + 1, y, -4, "Light Gray Concrete")
+			fill(x - 3, y + 1, back, x + 3, y + 4, back, "White Concrete")
+			fill(x - 3, y + 4, back, x + 3, y + 4, back + 3, color)
+			fill(x - 2, y + 1, back, x + 2, y + 1, back, color)
+			fill(x - 3, y + 1, back + 3, x - 3, y + 3, back + 3, "Block of Iron")
+			fill(x + 3, y + 1, back + 3, x + 3, y + 3, back + 3, "Block of Iron")
+			fill(x, y + 4, back + 2, x, y + 4, back + 2, "Glow Lamp")
+		}
+		// 出現する場所と、受付までの通路
+		fill(-9, y, -3, 9, y, -3, "Light Gray Concrete")
+		fill(-4, y, -2, 4, y, 6, "Light Gray Concrete")
+		fill(-3, y, -1, 3, y, 5, "Gray Concrete")
+		// 赤と青の待機場所
+		for (const [side, color] of [[-1, "Red Concrete"], [1, "Blue Concrete"]]) {
+			fill(side * 11, y, 1, side * 7, y, 10, color)
+			fill(side * 11, y + 1, 10, side * 7, y + 1, 10, "Sandstone")
+			fill(side * 11, y + 1, 1, side * 11, y + 1, 2, "Crate")
+			fill(side * 11, y + 2, 1, side * 11, y + 2, 1, "Crate")
+		}
+	}
+
+	ground()
+	bases()
+	city()
+	hill()
+	command()
+	midfield()
+	CFG.map.flags.forEach(flagStand)
+	skyLobby()
+	return jobs
+}
+// 市街地の建物 [x1, z1, x2, z2, 階数, 壁, 廃墟か]。拠点Aの旗からのずれ
+const CITY_HOUSES = [
+	[-28, -30, -18, -20, 2, "White Concrete", false],
+	[-6, -31, 5, -21, 2, "Bricks", true],
+	[17, -30, 27, -20, 3, "Light Gray Concrete", false],
+	[-28, -6, -19, 5, 1, "Brown Concrete", true],
+	[19, -6, 28, 4, 2, "White Concrete", true],
+	[-27, 17, -17, 25, 1, "Bricks", true],
+	[-15, 18, -5, 27, 2, "Light Gray Concrete", false],
+	[17, 17, 27, 25, 1, "Brown Concrete", true],
+	[-44, -22, -34, -12, 2, "Bricks", false],
+	[-44, 6, -34, 16, 1, "White Concrete", true],
+	[34, -24, 44, -14, 2, "Light Gray Concrete", true],
+	[34, 5, 43, 15, 1, "Bricks", false],
+]
+// 平地に置く物 [x, z]。赤の側（左）の位置で、右にも自動で左右反対に置かれる
+const FIELD = {
+	sandbags: [[-94, 9], [-74, 14], [-56, 9], [-44, 16], [-90, 28], [-60, 30], [-36, 32], [-100, 38], [-50, 51], [-104, 60], [-84, 84], [-28, 76], [-14, 84], [-24, 9], [-9, -8], [-32, -9], [-50, -12], [-80, -12], [-100, -9], [-8, -30], [-9, -50], [-8, -70], [-40, -88], [-72, -86], [-95, -90], [-9, -88]],
+	rocks: [[-86, 14], [-66, 20], [-50, 24], [-38, 8], [-102, 26], [-78, 32], [-94, 54], [-108, 80], [-70, 88], [-40, 56], [-34, 88], [-18, 78], [-90, -11], [-38, -14], [-7, -22], [-6, -60], [-24, -90], [-84, -92], [-109, -60]],
+	trucks: [[-84, 22], [-44, 38], [-104, 70], [-20, 90], [-73, -9], [-9, -40], [-56, -91]],
+	trees: [[-107, 14], [-98, 18], [-70, 26], [-54, 36], [-88, 37], [-107, 57], [-96, 90], [-64, 52], [-46, 90], [-34, 26], [-80, 9], [-8, 91], [-16, -13], [-7, -80], [-32, -92], [-66, -92], [-108, -88], [-44, -8], [-108, -46]],
+	containers: [[-90, 60, "Orange Concrete", "Green Concrete"], [-78, 60, "Green Concrete"], [-90, 69, "Blue Concrete"], [-78, 69, "Red Concrete", "Orange Concrete"], [-90, 78, "Green Concrete"], [-78, 78, "Orange Concrete"]],
+	houses: [[-58, 62, -48, 72, 2, "Bricks", false], [-42, 64, -32, 73, 1, "White Concrete", true], [-58, 76, -48, 84, 1, "Brown Concrete", true]],
+}
+// 丘の周りにだけ置く物。左側では、同じ場所に市街地がある
+const HILL_SIDE = {
+	sandbags: [[16, -44], [92, -74], [90, -30], [18, -22]],
+	rocks: [[22, -52], [92, -44], [98, -54], [26, -34]],
+	trees: [[18, -31], [17, -58], [28, -78], [103, -42], [94, -64], [107, -70]],
+	houses: [[14, -75, 24, -66, 1, "Bricks", true], [94, -86, 104, -77, 1, "White Concrete", false]],
+}
+const HILL_RADII = [26, 24, 22, 20, 18, 16]
+// 半径 r の八角形を、3つの長方形で表す（中心からの半分の長さ）
+const hillSpans = (r) => [[r, Math.round(r * 0.41)], [Math.round(r * 0.71), Math.round(r * 0.71)], [Math.round(r * 0.41), r]]
+const hillHeight = (x, z) => {
+	const [cx, , cz] = CFG.map.flags[2].pos
+	return HILL_RADII.filter((r) => hillSpans(r).some(([w, d]) => Math.abs(x - cx) <= w && Math.abs(z - cz) <= d)).length
+}
+
+// ============================================================================
+// 13. 建築（数tickに分けて進める）
+// ============================================================================
+const CHUNK = 32
+const builder = {
+	running: false,
+	jobs: [],
+	next: 0,
+	by: null, // 建築を始めた管理者。遠い場所を読み込ませるため、作業場所の上空へ連れていく
+	plan: null, // 確認待ちの建築 { word, origin, until }
+	place: null, // 前に建てた場所。!buildwar で同じ場所に建て直すのに使う
+	waitTicks: 0,
+	saidPercent: 0,
+	percent: () => Math.floor((builder.next / Math.max(1, builder.jobs.length)) * 100),
+}
+// 読み込みの単位（32ブロック四方）で切り分け、同じ場所の作業を1つの組にまとめる。順番は同じ場所の中で保たれる
+const groupJobs = (plan) => {
+	const groups = new Map()
+	for (const [x1, y1, z1, x2, y2, z2, block] of plan) {
+		const lo = [OX + x1, OY + y1, OZ + z1]
+		const hi = [OX + x2, OY + y2, OZ + z2]
+		const [cx1, cy1, cz1] = lo.map((v) => Math.floor(v / CHUNK))
+		const [cx2, cy2, cz2] = hi.map((v) => Math.floor(v / CHUNK))
+		for (let cx = cx1; cx <= cx2; cx++) {
+			for (let cz = cz1; cz <= cz2; cz++) {
+				for (let cy = cy1; cy <= cy2; cy++) {
+					const corner = [cx * CHUNK, cy * CHUNK, cz * CHUNK]
+					const from = lo.map((v, i) => Math.max(v, corner[i]))
+					const to = hi.map((v, i) => Math.min(v, corner[i] + CHUNK - 1))
+					const key = cx + "," + cz
+					if (!groups.has(key)) {
+						groups.set(key, { cx, cz, jobs: [] })
+					}
+					groups.get(key).jobs.push({ from, to, block, size: to.reduce((n, v, i) => n * (v - from[i] + 1), 1) })
+				}
+			}
+		}
+	}
+	// 隣へ隣へと進むよう、列ごとに向きを変えて並べる
+	return [...groups.values()]
+		.sort((a, b) => a.cx - b.cx || (a.cx % 2 ? b.cz - a.cz : a.cz - b.cz))
+		.map((group) => group.jobs)
+}
+
+const groundUnder = (id) => api.getBlockCoordinatesPlayerStandingOn(id)[0] || api.getPosition(id).map((v, i) => Math.floor(v) - (i === 1 ? 1 : 0))
+// !buildwar は前に建てた場所（初めてなら CFG.map.origin）に、!buildwar here は足元の地面に建てる。どちらも2回目の入力で始まる
+const requestBuild = (id, now, typed) => {
+	const word = typed.toLowerCase() === "here" ? "here" : ""
+	if (!isAdmin(id)) {
+		say(id, "この命令は管理者だけが使えます。CFG.admins に名前を追加してください", "#ff8f8f")
+		return
+	}
+	if (builder.running) {
+		say(id, `建築中です。${builder.percent()}%`)
+		return
+	}
+	if (match.phase !== "lobby") {
+		say(id, "試合中は建築できません。!warend で試合を終えてから入力してください", "#ffcf6b")
+		return
+	}
+	const { plan } = builder
+	if (!plan || plan.word !== word || now > plan.until) {
+		const origin = word === "here" ? groundUnder(id) : builder.place || CFG.map.origin
+		const { halfX, halfZ, clearHeight, digDepth } = CFG.map
+		builder.plan = { word, origin, until: now + 30000 }
+		const range = (i, below, above) => `${origin[i] - below} から ${origin[i] + above}`
+		say(id, `x ${range(0, halfX, halfX)}、z ${range(2, halfZ, halfZ)}、高さ ${range(1, digDepth, clearHeight)} と、上空のロビーを作り替えます。この中の今のブロックは消えます`, "#ffcf6b")
+		say(id, `よければ30秒以内に、もう一度 !buildwar${word ? " " + word : ""} と入力してください`, "#ffcf6b")
+		if (!word && !builder.place) {
+			const [x, y, z] = groundUnder(id)
+			say(id, `あなたの足元の地面は x ${x}, y ${y}, z ${z} です。ここを戦場の中心と地面の高さにするなら !buildwar here を使ってください`)
+		}
+		return
+	}
+	setOrigin(plan.origin)
+	Object.assign(builder, { running: true, by: id, jobs: groupJobs(createPlan()).flat(), next: 0, waitTicks: 0, saidPercent: 0, plan: null })
+	saveBuiltPlace(0)
+	forgetDamage()
+	removeNpcs()
+	flags.forEach((flag) => (flag.painted = ""))
+	callVehicle("dismissJet", id)
+	hoverBuilder(id)
+	announce("戦場の建築を始めます", "#ffd27a", "trumpetNote1")
+}
+// 建築する管理者を、作業場所の上空に浮かせておく
+const hoverBuilder = (id) => api.setClientOptions(id, { invincible: true, gravityMultiplier: 0 })
+
+const tickBuilder = (now) => {
+	let blocks = 0
+	for (let n = 0; n < CFG.build.rectsPerTick && builder.next < builder.jobs.length; n++) {
+		const job = builder.jobs[builder.next]
+		if (!api.isBlockInLoadedChunk(job.from[0], job.from[1], job.from[2])) {
+			loadPlace(job)
+			return
+		}
+		if (blocks > 0 && (blocks + job.size > CFG.build.blocksPerTick || api.isNearInterrupt())) {
+			break
+		}
+		api.setBlockRect(job.from, job.to, job.block)
+		blocks += job.size
+		builder.next++
+		builder.waitTicks = 0
+	}
+	const percent = builder.percent()
+	if (percent >= builder.saidPercent + 20 && percent < 100) {
+		builder.saidPercent = percent
+		api.broadcastMessage(`戦場を建築中 ${percent}%`, { color: "#d8e4ee" })
+	}
+	if (builder.next >= builder.jobs.length) {
+		finishBuild(now)
+	}
+}
+// 作業場所がまだ読み込まれていなければ、管理者をその上空へ連れていって待つ
+const loadPlace = (job) => {
+	builder.waitTicks++
+	api.getBlock(job.from[0], job.from[1], job.from[2])
+	if (!api.playerIsInGame(builder.by)) {
+		builder.by = api.getPlayerIds().find(isAdmin) || null
+		if (builder.by) {
+			hoverBuilder(builder.by)
+		}
+	}
+	if (builder.by && api.isAlive(builder.by) && builder.waitTicks % 5 === 1) {
+		const x = Math.floor(job.from[0] / CHUNK) * CHUNK + CHUNK / 2
+		const z = Math.floor(job.from[2] / CHUNK) * CHUNK + CHUNK / 2
+		api.setPosition(builder.by, x, clamp(job.from[1] + 20, OY + CFG.map.clearHeight + 2, OY + CFG.map.lobby.y - 3), z)
+		api.setVelocity(builder.by, 0, 0, 0)
+	}
+	if (builder.waitTicks === 400 && builder.by) {
+		say(builder.by, "この場所の読み込みを待っています。続くときは World Code を保存し直してから、もう一度 !buildwar を試してください", "#ffcf6b")
+	}
+}
+// 建てた場所の記録（版,x,y,z）。版 0 は建築の途中
+const saveBuiltPlace = (version) => {
+	match.ready = version === MAP_VERSION
+	builder.place = [OX, OY, OZ]
+	safe(() => api.setLobbyDbValue(DB_BUILT, [version, OX, OY, OZ].join(",")))
+}
+const loadBuiltPlace = () => {
+	const [version, ...origin] = String(safe(() => api.getLobbyDbValue(DB_BUILT), null)).split(",").map(Number)
+	if (origin.length === 3 && origin.every(Number.isInteger)) {
+		setOrigin(origin)
+		builder.place = origin
+		match.ready = version === MAP_VERSION
+	}
+}
+const finishBuild = () => {
+	if (builder.by && api.playerIsInGame(builder.by)) {
+		safe(() => api.setClientOptionToDefault(builder.by, "gravityMultiplier"))
+	}
+	Object.assign(builder, { running: false, jobs: [], next: 0 })
+	saveBuiltPlace(MAP_VERSION)
+	announce("戦場が完成しました。ロビーへ移動します", "#ffd27a", "levelup")
+	for (const id of api.getPlayerIds()) {
+		safe(() => enterLobby(id))
+	}
+}
+
+// ============================================================================
+// 14. 毎tickの処理
+// ============================================================================
+const PLAYER_OPTIONS = {
+	secsToRespawn: CFG.respawnSec,
+	autoRespawn: true,
+	respawnButtonText: "出撃する",
+	canCraft: false,
+	showKillfeed: true,
+	cantChangeError: "ここのブロックは変えられません",
+	lobbyLeaderboardInfo: LEADERBOARD,
+}
+const setUpPlayer = (id, now) => {
+	const profile = loadProfile(id)
+	api.setClientOptions(id, PLAYER_OPTIONS)
+	markShopChoice(id, SHOP_CLASS, CLASSES, profile.classId)
+	markShopChoice(id, SHOP_SPAWN, SPAWN_CHOICES, profile.spawn)
+	showTitleShop(id)
+	if (!match.ready) {
+		return
+	}
+	if (playing()) {
+		joinMatch(id, smallerTeam(), now)
+	} else {
+		enterLobby(id)
+		say(id, "MODERN WARFARE へようこそ。3人のNPC か Bキーのショップで、モード投票・兵科・称号を選べます", "#ffd27a")
+	}
+}
+// World Code の保存直後や、サーバーの起動時に1回だけ動く
+const startUp = (now) => {
+	started = true
+	safe(createShops)
+	removeOldNpcs(now)
+	loadBuiltPlace()
+	loadDamage()
+	for (const id of api.getPlayerIds()) {
+		safe(() => setUpPlayer(id, now))
+	}
+}
+
+const everySecond = (now) => {
+	if (match.phase === "lobby") {
+		updateLobby(now)
+	} else if (playing()) {
+		updateMatch(now)
+	} else if (now >= match.endsAt) {
+		returnToLobby()
+	}
+	if (match.ready) {
+		safe(() => updateNpcs(now))
+		flags.forEach((flag) => safe(() => paintFlag(flag)))
+		safe(() => planRepairs(now))
+	}
+	if (npcsDirty || now - npcsSavedAt > 60000) {
+		saveNpcIds(now)
+	}
+	for (const id of api.getPlayerIds()) {
+		safe(() => updateScreen(id, now))
+	}
+	if (now - savedAt >= 15000) {
+		savedAt = now
+		saveAll()
+	}
+}
+
+const warTick = () => {
+	const now = api.now()
+	if (!started) {
+		startUp(now)
+	}
+	if (builder.running) {
+		tickBuilder(now)
+	} else {
+		safe(tickRepairs)
+	}
+	for (const id of [...waitingDeploy]) {
+		if (!playing() || !teamOf[id]) {
+			waitingDeploy.delete(id)
+		} else if (api.isAlive(id)) {
+			safe(() => deploy(id, now))
+		}
+	}
+	for (const [id, profile] of profiles) {
+		if (profile.shieldUntil > 0 && now >= profile.shieldUntil) {
+			safe(() => endShield(id))
+		}
+	}
+	if (now >= nextSecondAt) {
+		// 処理が遅れても、続けて何回分も進めない
+		nextSecondAt = now - nextSecondAt > 1000 ? now + 1000 : nextSecondAt + 1000
+		everySecond(now)
+	}
+}
+
+// ============================================================================
+// 15. チャットの命令
+// ============================================================================
+const findKey = (entries, word) => {
+	const text = word.toLowerCase()
+	return Object.keys(entries).find((key, i) => key.toLowerCase() === text || entries[key].name === word || String(i + 1) === text)
+}
+const adminOnly = (run) => (id, now, word) => {
+	if (isAdmin(id)) {
+		run(id, now, word)
+	} else {
+		say(id, "この命令は管理者だけが使えます", "#ff8f8f")
+	}
+}
+const COMMANDS = {
+	"!class": (id, now, word) => {
+		const key = findKey(CLASSES, word)
+		if (key) {
+			chooseClass(id, key, now)
+		} else {
+			api.openShop(id, false, SHOP_CLASS)
+			say(id, "!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵）")
+		}
+	},
+	"!spawn": (id, now, word) => {
+		const key = findKey(SPAWN_CHOICES, word)
+		if (key) {
+			chooseSpawn(id, key)
+		} else {
+			api.openShop(id, false, SHOP_SPAWN)
+			say(id, "!spawn auto / base / A / B / C でも選べます")
+		}
+	},
+	"!vote": (id, now, word) => {
+		const key = findKey(MODES, word)
+		if (key) {
+			castVote(id, key)
+		} else {
+			api.openShop(id, false, SHOP_VOTE)
+			say(id, "!vote 1 のように番号でも投票できます（" + Object.values(MODES).map(({ name }, i) => `${i + 1} ${name}`).join("  ") + "）")
+		}
+	},
+	"!title": (id, now, word) => {
+		const key = findKey(TITLES, word)
+		if (key) {
+			chooseTitle(id, key)
+		} else {
+			api.openShop(id, false, SHOP_TITLE)
+		}
+	},
+	"!warhelp": (id) => {
+		say(id, "Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます")
+		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
+		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank   降りるときは !eject")
+		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
+		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
+		if (isAdmin(id)) {
+			say(id, "管理者: !buildwar here 足元に戦場を建築   !warstart すぐ開始   !warend 試合を終える")
+		}
+	},
+	"!buildwar": requestBuild,
+	"!warstart": adminOnly((id, now) => {
+		if (!match.ready || match.phase !== "lobby") {
+			say(id, match.ready ? "もう試合中です" : `先に !buildwar${builder.place ? "" : " here"} で戦場を建築してください`, "#ffcf6b")
+		} else {
+			startMatch(now)
+		}
+	}),
+	"!warend": adminOnly((id, now) => {
+		if (playing()) {
+			endMatch(mode.winner(true), now)
+		} else {
+			say(id, "いまは試合中ではありません", "#ffcf6b")
+		}
+	}),
+}
+
+// ============================================================================
+// 16. コールバック（戦闘機コードなどは、この下に貼るとこれらを残したまま動く）
+// ============================================================================
+tick = () => {
+	safe(warTick)
+}
+
+onPlayerJoin = (playerId) => {
+	if (started) {
+		safe(() => setUpPlayer(playerId, api.now()))
+	}
+}
+
+onPlayerLeave = (playerId) => {
+	saveProfile(playerId)
+	profiles.delete(playerId)
+	waitingDeploy.delete(playerId)
+	Object.values(desks).forEach((desk) => desk.lost(playerId, false))
+	if (votes.delete(playerId)) {
+		showVotes()
+	}
+	delete teamOf[playerId]
+}
+
+onClose = () => {
+	saveAll()
+	removeNpcs()
+}
+
+onPlayerChat = (playerId, chatMessage) => {
+	const [name, word = ""] = String(chatMessage).trim().split(/\s+/)
+	const command = has(COMMANDS, name.toLowerCase()) && COMMANDS[name.toLowerCase()]
+	if (command) {
+		safe(() => command(playerId, api.now(), word))
+		return false
+	}
+}
+
+const SHOP_ACTIONS = {
+	[SHOP_CLASS]: [CLASSES, (id, key) => chooseClass(id, key, api.now())],
+	[SHOP_SUPPLY]: [SUPPLIES, buySupply],
+	[SHOP_VOTE]: [MODES, castVote],
+	[SHOP_TITLE]: [TITLES, chooseTitle],
+	[SHOP_SPAWN]: [SPAWN_CHOICES, chooseSpawn],
+	[SHOP_SORTIE]: [SORTIES, (id, key) => {
+		launch(id, key)
+		if (inVehicle(id)) {
+			api.openShop(id, true) // 乗れたら、開いているショップを閉じて操縦できるようにする
+		}
+	}],
+}
+onPlayerBoughtShopItem = (playerId, categoryKey, itemKey) => {
+	const [entries, run] = SHOP_ACTIONS[categoryKey] || []
+	if (entries && has(entries, itemKey)) {
+		safe(() => run(playerId, itemKey))
+	}
+}
+
+onPlayerAltAction = (playerId, x, y, z, block, targetEId) => {
+	const npc = targetEId && npcs.find((n) => n.id === targetEId)
+	if (npc) {
+		safe(() => useNpc(playerId, npc, api.now()))
+	}
+}
+
+// 回復キットは、アイテム本来の使い方を止めてスキルとして使う
+onPlayerAttemptAltAction = (playerId, x, y, z, block, targetEId) => {
+	const held = safe(() => api.getItemSlot(playerId, api.getSelectedInventorySlotI(playerId)), null)
+	const custom = held && held.attributes && held.attributes.customAttributes
+	if (custom && custom.warSkill && !npcs.some((n) => n.id !== null && n.id === targetEId)) {
+		safe(() => useSkill(playerId, custom.warSkill, api.now()))
+		return "preventAction"
+	}
+}
+
+onRespawnRequest = (playerId) => {
+	if (!match.ready) {
+		return
+	}
+	return safe(() => {
+		if (!playing() || !teamOf[playerId]) {
+			return lobbySpawn()
+		}
+		waitingDeploy.add(playerId)
+		return mode.spawnPoint(playerId) || baseSpawn(teamOf[playerId])
+	}, lobbySpawn())
+}
+
+onPlayerDamagingOtherPlayer = (attackingPlayer, damagedPlayer) => {
+	if (safe(() => isDamageBlocked(attackingPlayer, damagedPlayer, api.now()), false)) {
+		return "preventDamage"
+	}
+}
+
+// 倒された人の装備は、地面に落とさずに消す
+onAttemptKillPlayer = (killedPlayer) => {
+	if (teamOf[killedPlayer]) {
+		safe(() => {
+			endShield(killedPlayer)
+			callVehicle("leaveVehicle", killedPlayer) // 預けていた持ち物が戻ってから消す
+			disarm(killedPlayer) // 買った物資は預かり、復活したときに返す
+		})
+	}
+}
+onPlayerKilledOtherPlayer = (attackingPlayer, killedPlayer) => {
+	safe(() => onKill(attackingPlayer, killedPlayer))
+	return teamOf[killedPlayer] ? "keepInventory" : undefined
+}
+
+onPlayerDropItem = (playerId) => {
+	if (teamOf[playerId]) {
+		return "preventDrop"
+	}
+}
+
+onPlayerAttemptChangeBlock = (playerId, x, y, z, fromBlock, toBlock) => {
+	const reason = safe(() => changeRefusal(playerId, x, y, z), "")
+	if (reason !== "") {
+		safe(() => explainRefusal(playerId, reason, api.now()))
+		return "preventChange"
+	}
+}
+onPlayerChangeBlock = (playerId, x, y, z, fromBlock, toBlock, droppedItem) => {
+	if (playing() && teamOf[playerId] && inStage(x, y, z)) {
+		safe(() => noteChange(x, y, z, fromBlock, toBlock, toBlock === "Air" ? "dug" : "placed"))
+		if (toBlock === "Air") {
+			safe(() => takeDugBlock(playerId, droppedItem))
+			return "preventDrop"
+		}
+	}
+}
+// 本物の手りゅう弾やRPGの爆発と、ブロックが自然に変わる動き
+onWorldAttemptChangeBlock = (x, y, z, fromBlock, toBlock, initiatorDbId, extraInfo) => {
+	if (extraInfo && extraInfo.cause === "Explosion" && !safe(() => canBlastBreak(x, y, z, fromBlock), false)) {
+		return "preventChange"
+	}
+}
+onWorldChangeBlock = (x, y, z, fromBlock, toBlock) => {
+	if (playing() && inStage(x, y, z)) {
+		safe(() => noteChange(x, y, z, fromBlock, toBlock, "blast"))
+		return "preventDrop"
+	}
+}
+
+onEntityDeleted = (eId) => {
+	const npc = npcs.find((n) => n.id === eId)
+	if (npc) {
+		npc.id = null
+	}
+}
+})()
+
+// ============================================================================
+// Bloxd.io World Code : 戦闘機・対地攻撃機・輸送機・主力戦車
+//
+// 使い方 : World Code（F8）の「一番下」に、このファイルをまるごと貼り付ける。
+//          既存の tick / onPlayerChat などがあっても上書きせず、先に既存側を
+//          呼んでからこちらの処理を行う。
+// 召喚   : !jet（!jet stealth）ステルス戦闘機   !jet attacker 対地攻撃機
+//          !jet transport（!transport）輸送機   !tank 主力戦車
+// 降りる : !eject または専用のスロット。空中なら、脱出してグライダーで降りる
+// 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
+//          試合情報の表示が自動で有効になる。単体でもそのまま動く
+// ============================================================================
+;(() => {
+// ============================================================================
+// 1. 設定
+// ============================================================================
+const CFG = {
+	// --- 飛行（速度の単位はブロック毎秒） ---
+	hoverSpeed: 4,
+	cruiseSpeed: 20,
+	afterburnerSpeed: 36,
+	turnRate: 0.55, // 1tickで視線方向へ寄せる割合。1 で視線にぴったり合わせる
+	accel: 0.14, // 1tickで目標速度へ寄せる割合
+	brake: 0.22, // しゃがみキーで減速するときの割合
+	maxAltitude: 220, // これより上には上昇できない
+
+	// --- 機体 ---
+	jetHp: 200,
+	jetScale: 1.4, // 機体の大きさ。操縦席に体が収まるよう 1.3 以上を推奨
+	incomingDamageMult: 1, // 乗員が受けるはずだったダメージを機体HPへ移すときの倍率
+	crashDamagePerSpeed: 2.5, // 地形衝突ダメージ = 衝突時の速度 x この値
+	pilotDamageOnDestroy: 30, // 撃破された乗員へのダメージ（0で無効）
+
+	// --- 機銃 ---
+	gunDamage: 6,
+	gunIntervalMs: 100,
+	gunRange: 120,
+	gunHitRadius: 1.2, // 当たり判定の甘さ（ブロック）
+	gunSpread: 0.008,
+
+	// --- ミサイル ---
+	missileDamage: 70, // 爆心のダメージ。端に向かって減衰する
+	missileRadius: 6,
+	missileKnockback: 14,
+	missileSpeed: 55,
+	missileLifeMs: 4000,
+	missileCooldownMs: 5000,
+	missileBreakBlocks: false, // true で着弾点のブロックを破壊する（MODERN WARFARE の戦場では、あちらの CFG.blocks.blastBreaks が優先）
+	missileBreakRadius: 2.5,
+	protectedWords: ["Bedrock", "Chest", "Board", "Code", "Unloaded"], // 名前にこれを含むブロックは、どの爆発でも壊さない
+
+	// --- 爆弾 ---
+	bombDamage: 90,
+	bombRadius: 8,
+	bombKnockback: 16,
+	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
+	bombLoad: 8, // 積める数。F-22 が胴体内に積む小型爆弾（GBU-39）と同じ8発
+	bombRearmMs: 1000, // 地面の近くで停止している間、この間隔で1発ずつ補給する
+	bombCooldownMs: 400, // 長押しでこの間隔ごとに連続投下
+	bombBreakBlocks: false, // true で着弾点のブロックを破壊する（戦場では同上）
+	bombBreakRadius: 3.5,
+	bombSight: true, // 爆弾を選んでいる間、着弾予想地点に赤い印を出す
+
+	// --- 爆発と遮へい物 ---
+	coverDamageMult: 0.1, // 爆発との間がブロックで完全にふさがれている人へのダメージの倍率。防空壕や塹壕で身を守れる
+
+	// --- フレア ---
+	flareDurationMs: 2000,
+	flareCooldownMs: 10000,
+	flareDamageMult: 0.25, // フレア中に受けるダメージの倍率
+
+	// --- 脱出 ---
+	ejectUpSpeed: 14,
+	gliderItem: "Iron Hang Glider", // 脱出後に持たせるグライダー（Wood / Iron / Gold / Diamond）
+	gliderMaxMs: 300000, // 着地しなくてもグライダーを片付けるまでの時間
+
+	// --- 対地攻撃機（!jet attacker） ---
+	attacker: {
+		hp: 320,
+		hoverSpeed: 4,
+		cruiseSpeed: 15,
+		afterburnerSpeed: 26,
+		scale: 1.3,
+		gunDamage: 5, // 30mmガトリング砲。1秒に約20発
+		gunTankMult: 1.5, // 戦車へのダメージ倍率
+		gunIntervalMs: 50,
+		gunRange: 130,
+		gunHitRadius: 1.2,
+		gunSpread: 0.018,
+		missileDamage: 60, // 対戦車ミサイル
+		missileTankMult: 3,
+		missileRadius: 4,
+		missileKnockback: 10,
+		missileSpeed: 70,
+		missileCooldownMs: 4500,
+		clusterLoad: 4, // クラスター爆弾を積める数
+		clusterCooldownMs: 900,
+		clusterCount: 9, // 1発から散らばる子爆弾の数
+		clusterSpread: 9, // 散らばる範囲の半径
+		clusterDamage: 55, // 子爆弾1個のダメージ
+		clusterRadius: 4,
+		clusterBreakRadius: 1, // 戦場で、子爆弾1個が壊すブロックの半径
+		missileBreakRadius: 2.5,
+	},
+
+	// --- 輸送機（!jet transport / !transport） ---
+	transport: { hp: 420, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
+
+	// --- 主力戦車（!tank） ---
+	maxTanks: 6, // 同時に存在できる戦車の数
+	tank: {
+		hp: 450,
+		maxSpeed: 10,
+		reverseSpeed: 5,
+		accel: 5, // 1秒で増える速さ
+		brake: 18, // しゃがみキーで1秒に減る速さ
+		turnRate: 1.1, // 車体が1秒に回る角度（ラジアン）
+		turretRate: 2.4, // 砲塔が1秒に回る角度（ラジアン）
+		bulletDamageMult: 0.12, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
+		cannonDamage: 130, // 120mm榴弾砲
+		cannonRadius: 5,
+		cannonBreakRadius: 3, // 戦場で、砲弾が壊すブロックの半径
+		cannonKnockback: 14,
+		cannonSpeed: 95,
+		cannonGravity: 9,
+		cannonRange: 160,
+		cannonCooldownMs: 3500,
+		coaxDamage: 5, // 同軸機銃
+		coaxIntervalMs: 100,
+		coaxRange: 90,
+		mgDamage: 8, // 2番席の12.7mm重機関銃
+		mgIntervalMs: 100,
+		mgRange: 140,
+		smokeMs: 3000, // スモークでダメージを減らす時間
+		smokeCooldownMs: 12000,
+		smokeDamageMult: 0.35,
+		// 走行に使うキー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp など）
+		keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD" },
+		views: [
+			{ name: "標準", zoom: 11, lift: 2.5 },
+			{ name: "遠め", zoom: 18, lift: 4.5 },
+			{ name: "照準器", zoom: 0, lift: 0 }, // 自分の戦車は自分にだけ見えなくなる
+		],
+	},
+
+	// --- 運用 ---
+	maxJets: 10, // 同時に存在できる航空機の数
+	maxProjectiles: 20, // 同時に飛べるミサイルと爆弾の合計（1発につきメッシュ1個）
+	boardRange: 6,
+	parkedDespawnMs: 120000, // 誰も乗っていない機体が自動で消えるまでの時間
+	keepJetWhenLanded: false, // true で、着陸して降りたときに機体を残す
+	summonCooldownMs: 2000,
+	ignorePvpSetting: true, // false で、canAttack が許可された相手にだけダメージを与える
+
+	// --- 見た目・カメラ ---
+	// 視点。視点切替のスロットを選ぶたびに上から順に切り替わる（増減・並べ替えも可。先頭が最初の視点）
+	// zoom はカメラを後ろへ離す距離で、0 は一人称。lift は自機が照準に重ならないようカメラを上げる量
+	views: [
+		{ name: "標準", zoom: 18, lift: 4 },
+		{ name: "遠め", zoom: 28, lift: 6.5 },
+		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
+	],
+	hidePilot: true, // 移動中、ほかの人の画面でだけ乗員の体を隠す（通信の遅れで機体の外に見えるため）
+	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
+	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ。速く飛ぶと体が座席より前に出るなら増やし、後ろに出るなら減らす
+	hideDist: 200,
+
+	// --- ステルス戦闘機の操縦アイテム（スロット0から6） ---
+	tools: [
+		{ act: "throttle", item: "Motor", name: "スロットル切替", desc: "HOVER / CRUISE / AFTERBURNER。ジャンプキーでも切替" },
+		{ act: "gun", item: "Ammo", name: "バルカン機銃", desc: "右クリック長押しで連射" },
+		{ act: "missile", item: "Siege Core", name: "空対地ミサイル", desc: "ブロックや敵に当たると爆発" },
+		{ act: "flare", item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" },
+		{ act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
+		{ act: "bomb", item: "Bouncy Bomb", name: "爆弾", desc: "進む勢いのまま落ちる。長押しで連続投下" },
+		{ act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元の武器に戻る" },
+	],
+}
+
+const VIEW_TOOL = { act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元のスロットに戻る" }
+const FLARE_TOOL = { act: "flare", item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" }
+const EJECT_TOOL = { act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" }
+const THROTTLE_TOOL = { act: "throttle", item: "Motor", name: "スロットル切替", desc: "HOVER / CRUISE / AFTERBURNER。ジャンプキーでも切替" }
+const TANK_EXIT_TOOL = { act: "leave", item: "Cotton", name: "降車", desc: "戦車から降りる" }
+const ATTACKER_TOOLS = [
+	THROTTLE_TOOL,
+	{ act: "gun", item: "Ammo", name: "30mmガトリング砲", desc: "右クリック長押しで超高速連射。戦車に大ダメージ" },
+	{ act: "missile", item: "Siege Core", name: "対戦車ミサイル", desc: "戦車に特効のミサイル" },
+	FLARE_TOOL,
+	EJECT_TOOL,
+	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する" },
+	VIEW_TOOL,
+]
+const TRANSPORT_TOOLS = [THROTTLE_TOOL, FLARE_TOOL, EJECT_TOOL, VIEW_TOOL]
+const PASSENGER_TOOLS = [{ act: "leave", item: "Cotton", name: "空挺降下", desc: "機体から飛び降り、グライダーで滑空する" }, VIEW_TOOL]
+const TANK_TOOLS = [
+	{ act: "cannon", item: "Siege Core", name: "120mm榴弾砲", desc: "主砲。着弾すると爆発する。わずかに落ちながら飛ぶ" },
+	{ act: "gun", item: "Ammo", name: "同軸機銃", desc: "右クリック長押しで連射" },
+	{ act: "flare", item: "Coal", name: "スモークランチャー", desc: "煙を張り、少しの間ダメージを軽減" },
+	TANK_EXIT_TOOL,
+	VIEW_TOOL,
+]
+const COMMANDER_TOOLS = [
+	{ act: "gun", item: "Ammo", name: "12.7mm重機関銃", desc: "右クリック長押しで連射。見ている方向へ全周を撃てる" },
+	TANK_EXIT_TOOL,
+	VIEW_TOOL,
+]
+
+const airModes = (c) => [
+	{ name: "HOVER", speed: c.hoverSpeed, color: "#8fe388", engineVol: 0.25, engineRate: 0.7 },
+	{ name: "CRUISE", speed: c.cruiseSpeed, color: "#8fd3ff", engineVol: 0.45, engineRate: 1 },
+	{ name: "AFTERBURNER", speed: c.afterburnerSpeed, color: "#ff9a4d", engineVol: 0.8, engineRate: 1.5 },
+]
+
+// 弾と爆発物。size が無いものはメッシュを使わず、光と煙だけで描く
+const BOMBLET = { blast: 0.7, damage: CFG.attacker.clusterDamage, radius: CFG.attacker.clusterRadius, knockback: 8, breakRadius: CFG.attacker.clusterBreakRadius }
+const WEAPONS = {
+	missile: {
+		label: "ミサイル", size: [0.22, 0.22, 2], color: [225, 228, 234], lifeMs: CFG.missileLifeMs, blast: 1.3,
+		damage: CFG.missileDamage, radius: CFG.missileRadius, knockback: CFG.missileKnockback, topSpeed: CFG.missileSpeed,
+		cooldownMs: CFG.missileCooldownMs, breakBlocks: CFG.missileBreakBlocks, breakRadius: CFG.missileBreakRadius,
+	},
+	bomb: {
+		label: "爆弾", size: [0.42, 0.42, 1.3], color: [70, 84, 62], lifeMs: 10000, blast: 1.8,
+		damage: CFG.bombDamage, radius: CFG.bombRadius, knockback: CFG.bombKnockback, gravity: CFG.bombGravity,
+		load: CFG.bombLoad, cooldownMs: CFG.bombCooldownMs, breakBlocks: CFG.bombBreakBlocks, breakRadius: CFG.bombBreakRadius,
+	},
+	antiTank: {
+		label: "対戦車ミサイル", lifeMs: 4000, blast: 1.2, damage: CFG.attacker.missileDamage, tankMult: CFG.attacker.missileTankMult,
+		radius: CFG.attacker.missileRadius, knockback: CFG.attacker.missileKnockback, topSpeed: CFG.attacker.missileSpeed,
+		cooldownMs: CFG.attacker.missileCooldownMs, breakRadius: CFG.attacker.missileBreakRadius,
+	},
+	cluster: {
+		label: "クラスター爆弾", size: [0.5, 0.5, 1.5], color: [96, 104, 92], lifeMs: 10000, gravity: CFG.bombGravity, ...BOMBLET, blast: 1,
+		load: CFG.attacker.clusterLoad, cooldownMs: CFG.attacker.clusterCooldownMs, scatter: BOMBLET,
+	},
+	shell: {
+		label: "主砲", lifeMs: 6000, blast: 1.5, damage: CFG.tank.cannonDamage, radius: CFG.tank.cannonRadius,
+		knockback: CFG.tank.cannonKnockback, breakRadius: CFG.tank.cannonBreakRadius, gravity: CFG.tank.cannonGravity, cooldownMs: CFG.tank.cannonCooldownMs, glowing: true,
+	},
+}
+
+// 機関砲。exact なら、画面中央が指す壁や地面までの距離を測って弾を合わせる
+const GUNS = {
+	vulcan: {
+		damage: CFG.gunDamage, intervalMs: CFG.gunIntervalMs, range: CFG.gunRange, hitRadius: CFG.gunHitRadius, spread: CFG.gunSpread,
+		sound: "submachine_shot_01", volume: 0.35, rate: 1, hear: 80, tracer: [0.22, 0.3],
+	},
+	gatling: {
+		damage: CFG.attacker.gunDamage, tankMult: CFG.attacker.gunTankMult, intervalMs: CFG.attacker.gunIntervalMs, range: CFG.attacker.gunRange,
+		hitRadius: CFG.attacker.gunHitRadius, spread: CFG.attacker.gunSpread, exact: true, dust: true,
+		sound: "submachine_shot_03", volume: 0.6, rate: 0.6, hear: 130, tracer: [0.3, 0.42],
+	},
+	coax: {
+		damage: CFG.tank.coaxDamage, intervalMs: CFG.tank.coaxIntervalMs, range: CFG.tank.coaxRange, hitRadius: 0.9, spread: 0.012, exact: true,
+		sound: "submachine_shot_02", volume: 0.4, rate: 0.9, hear: 80, tracer: [0.18, 0.24],
+	},
+	heavy: {
+		damage: CFG.tank.mgDamage, intervalMs: CFG.tank.mgIntervalMs, range: CFG.tank.mgRange, hitRadius: 1.1, spread: 0.01, exact: true,
+		sound: "rifle_shot_01", volume: 0.5, rate: 0.8, hear: 110, tracer: [0.24, 0.32],
+	},
+}
+
+// 機体の部品。ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]。
+// spin は rot より先にかける回転で、尾翼を板の面の中で45度回して菱形にするのに使う。
+const DEG = Math.PI / 180
+const GRAY_DARK = [104, 113, 124]
+const GRAY_LIGHT = [128, 137, 148]
+const SEAT = [0, 0.36, 1.2] // 座席。ここに操縦者の首が来る
+// 双発ステルス機（YF-23 と同じ菱形翼 + V字尾翼の構成）。少ないメッシュで形を出す工夫:
+//   胴体   角を上に向けた2本の角材をハの字に開き、細い首と左右のエンジンを作る
+//   操縦席 太い角材1本に腰から下を沈め、背もたれと、透ける風防を重ねる
+//   主翼   正方形の薄い板1枚を45度回し、左右の後退翼と、ノズルの間の尾部まで兼ねる
+//   尾翼   斜めに寝かせた2枚で、水平尾翼と垂直尾翼を兼ねる
+const STEALTH_PARTS = [
+	{ key: "bodyR", size: [0.42, 0.42, 6.9], pos: [0.35, 0, -0.25], rot: [1.5 * DEG, -6.2 * DEG, 45 * DEG], color: GRAY_DARK },
+	{ key: "bodyL", size: [0.42, 0.42, 6.9], pos: [-0.35, 0, -0.25], rot: [1.5 * DEG, 6.2 * DEG, 45 * DEG], color: GRAY_DARK },
+	{ key: "cockpit", size: [0.64, 0.64, 2.9], pos: [0, -0.08, 1.4], rot: [3 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "nose", size: [0.36, 0.36, 2.3], pos: [0, -0.14, 3.5], rot: [4 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "seat", size: [0.56, 0.7, 0.13], pos: [0, 0.2, 0.92], rot: [-8 * DEG, 0, 0], color: [66, 62, 58] },
+	{ key: "canopy", size: [0.86, 0.86, 2], pos: [0, 0.2, 1.45], rot: [7 * DEG, 0, 45 * DEG], color: [120, 190, 220], opacity: 0.4, flyingOpacity: 0.9 },
+	{ key: "wing", size: [4.2, 0.14, 4.2], pos: [0, 0.12, -1.2], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
+	{ key: "finR", size: [0.09, 1.75, 1.75], pos: [1.5, 0.75, -2.7], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "finL", size: [0.09, 1.75, 1.75], pos: [-1.5, 0.75, -2.7], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "nozzle", size: [1.5, 0.3, 0.4], pos: [0, 0, -3.5], color: [32, 33, 38] },
+]
+// 対地攻撃機。太い直線翼と、胴体の後ろの上に載せた2つのエンジン。機首と胴体は1本で済ませる
+const CAMO_GREEN = [84, 97, 86]
+const CAMO_GRAY = [104, 113, 106]
+const ENGINE_DARK = [50, 54, 54]
+const ATTACKER_PARTS = [
+	{ key: "fuselage", size: [0.74, 0.74, 8.2], pos: [0, 0, 0.1], rot: [1 * DEG, 0, 45 * DEG], color: CAMO_GREEN },
+	{ key: "canopy", size: [0.74, 0.74, 1.7], pos: [0, 0.3, 2.2], rot: [7 * DEG, 0, 45 * DEG], color: [120, 190, 220], opacity: 0.4, flyingOpacity: 0.9 },
+	{ key: "wing", size: [9.4, 0.22, 1.65], pos: [0, -0.22, 0.3], color: CAMO_GRAY },
+	{ key: "engineR", size: [0.86, 0.86, 2.1], pos: [0.92, 0.72, -1.75], color: ENGINE_DARK },
+	{ key: "engineL", size: [0.86, 0.86, 2.1], pos: [-0.92, 0.72, -1.75], color: ENGINE_DARK },
+	{ key: "tail", size: [3.9, 0.14, 1.1], pos: [0, 0.08, -3.5], color: CAMO_GRAY },
+	{ key: "finR", size: [0.14, 1.45, 1.2], pos: [1.9, 0.55, -3.55], color: CAMO_GREEN },
+	{ key: "finL", size: [0.14, 1.45, 1.2], pos: [-1.9, 0.55, -3.55], color: CAMO_GREEN },
+]
+// 輸送機。太い胴体に、少し傾けた長い角材を1本通し、前に出た所を機首、後ろに出た所を尾部にする
+const TRANSPORT_PARTS = [
+	{ key: "fuselage", size: [2.6, 2.5, 8.4], pos: [0, 0, 0.3], color: [120, 128, 132] },
+	{ key: "spine", size: [1.9, 1.55, 14.2], pos: [0, 0.1, -1], rot: [4.6 * DEG, 0, 0], color: [104, 112, 118] },
+	{ key: "wing", size: [14.6, 0.3, 2.1], pos: [0, 1.38, 0.9], color: [92, 100, 106] },
+	...[2.9, -2.9, 5.2, -5.2].map((x, i) => ({ key: "engine" + (i + 1), size: [0.72, 0.78, 2.3], pos: [x, 1.02, 1.7], color: ENGINE_DARK })),
+	{ key: "fin", size: [0.3, 3.3, 1.9], pos: [0, 2.3, -7], rot: [-14 * DEG, 0, 0], color: [120, 128, 132] },
+	{ key: "tail", size: [5.8, 0.18, 1.4], pos: [0, 1.15, -7.3], color: [92, 100, 106] },
+]
+// 戦車。左右の履帯は1枚の黒い箱で作り、前後に細い車体を重ねて2本に見せる。座標の原点は履帯の底の中央
+// mount は、その部品が乗っている台。砲塔・主砲・機銃は、それぞれ別に向きが変わる
+const OLIVE = [96, 102, 66]
+const OLIVE_DARK = [76, 82, 56]
+const STEEL = [62, 65, 60]
+const TRACK_BLACK = [36, 36, 38]
+const TANK_PARTS = [
+	{ key: "tracks", size: [3.5, 0.92, 6.2], pos: [0, 0.48, 0], color: TRACK_BLACK },
+	{ key: "skirt", size: [3.62, 0.5, 5], pos: [0, 1.12, -0.65], color: OLIVE },
+	{ key: "glacis", size: [2.5, 0.42, 2.3], pos: [0, 0.86, 2.55], rot: [21 * DEG, 0, 0], color: OLIVE_DARK },
+	{ key: "engine", size: [2.5, 0.95, 1.9], pos: [0, 1, -2.35], color: STEEL },
+	{ key: "turret", mount: "turret", size: [2.35, 0.74, 2.9], pos: [0, 0.38, -0.25], color: OLIVE },
+	{ key: "barrel", mount: "gun", size: [0.24, 0.24, 4.9], pos: [0, 0, 3.2], rot: [0, 0, 45 * DEG], color: OLIVE_DARK },
+	{ key: "cupola", mount: "turret", size: [0.9, 0.28, 0.9], pos: [-0.6, 0.86, -0.5], rot: [0, 45 * DEG, 0], color: STEEL },
+	{ key: "mg", mount: "mg", size: [0.15, 0.17, 1.8], pos: [0, 0, 0.95], color: TRACK_BLACK },
+]
+const TURRET_AT = [0, 1.36, -0.1] // 車体から見た、砲塔の回転の中心
+const GUN_AT = [0, 0.4, 0] // 砲塔から見た、主砲の付け根
+const MG_AT = [-0.6, 1.14, -0.5] // 砲塔から見た、重機関銃の付け根
+const TANK_LENGTH = 5.9 // 前後の接地点の間隔
+const TANK_WIDTH = 3.3
+// 地面と壁を調べる点 [右, 前]。1ブロックの柱も見落とさない間隔で、外周に並べる
+const TRACK_POINTS = [
+	...[-1, 1].flatMap((end) => [-1, -0.5, 0, 0.5, 1].map((side) => [(side * TANK_WIDTH) / 2, (end * TANK_LENGTH) / 2])),
+	...[-1, 1].flatMap((side) => [-1.5, 0, 1.5].map((z) => [(side * TANK_WIDTH) / 2, z])),
+]
+
+// --- 機種 ---
+//   group      出撃枠の種類。戦闘機と対地攻撃機は同じ枠を使う
+//   crew       席。先頭が操縦席。seat は首の位置、mount は席が乗っている台、firstSlot は乗ったときに選ぶスロット
+//   parkedY    駐機中の、地面から中心までの高さ     core  爆発や煙の中心
+//   hit        当たり判定の箱 { at 中心, half 半分の長さ }     exits  地上で降りる場所の候補
+//   flare      ダメージを軽減する装備     waitForCrew  乗っても、操縦士が加速するまで離陸しない
+const AIR_FLARE = { label: "フレア", durationMs: CFG.flareDurationMs, cooldownMs: CFG.flareCooldownMs, mult: CFG.flareDamageMult }
+const PASSENGER_SEATS = [[0.6, 0.35, 1.7], [-0.6, 0.35, 0.9], [0.6, 0.35, -0.4], [-0.6, 0.35, -1.2], [0.6, 0.35, -2.5]]
+const TYPES = {
+	stealth: {
+		name: "ステルス戦闘機", noun: "戦闘機", command: "!jet", group: "jet", scale: CFG.jetScale, hp: CFG.jetHp, modes: airModes(CFG),
+		parts: STEALTH_PARTS, parkedY: 0.6, core: [0, 0, 0], hit: [{ at: [0, 0, 0], half: [2.9, 0.9, 4.4] }], blastInset: 2,
+		glow: { part: 9, colors: [null, [64, 30, 18], [255, 84, 16]] }, // 噴射口の色。modes と同じ並び
+		exhausts: [[0.62, 0, -3.8], [-0.62, 0, -3.8]], wingtips: [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]], tailAt: [0, 0.1, -4],
+		missile: WEAPONS.missile, missileAt: [1.6, -0.4, 1], bomb: WEAPONS.bomb, bombAt: [0, -0.7, -0.6], flare: AIR_FLARE, exits: [[1.8, 0, 0]],
+		crew: [{
+			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", firstSlot: 1,
+			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
+			guide: ["搭乗しました。見ている方向へ飛びます。しゃがみで減速・停止、ジャンプで加速切替", "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾。7キーで視点切替"],
+		}],
+	},
+	attacker: {
+		name: "対地攻撃機", noun: "対地攻撃機", command: "!jet attacker", group: "jet", scale: CFG.attacker.scale, hp: CFG.attacker.hp, modes: airModes(CFG.attacker),
+		parts: ATTACKER_PARTS, parkedY: 0.62, core: [0, 0, 0],
+		hit: [{ at: [0, 0.3, 0], half: [1.4, 0.9, 4.2] }, { at: [0, -0.2, 0.3], half: [4.7, 0.4, 1] }, { at: [0, 0.4, -3.5], half: [2, 0.9, 0.8] }],
+		exhausts: [[0.92, 0.72, -2.9], [-0.92, 0.72, -2.9]], wingtips: [[4.7, -0.2, -0.4], [-4.7, -0.2, -0.4]], tailAt: [0, 0.6, -3],
+		missile: WEAPONS.antiTank, missileAt: [2.6, -0.5, 0.8], bomb: WEAPONS.cluster, bombAt: [0, -0.9, 0], flare: AIR_FLARE, exits: [[1.8, 0, 2.4]],
+		crew: [{
+			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", firstSlot: 1,
+			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
+			guide: ["対地攻撃機に搭乗しました。見ている方向へ飛びます。しゃがみで減速、ジャンプで加速切替", "右クリックで 1:スロットル 2:ガトリング砲 3:対戦車ミサイル 4:フレア 5:脱出 6:クラスター爆弾。7キーで視点切替"],
+		}],
+	},
+	transport: {
+		name: "輸送機", noun: "輸送機", command: "!transport", group: "transport", scale: CFG.transport.scale, hp: CFG.transport.hp, modes: airModes(CFG.transport),
+		parts: TRANSPORT_PARTS, parkedY: 1.3, core: [0, 0, 0], waitForCrew: true,
+		hit: [{ at: [0, 0, -0.9], half: [1.4, 1.4, 7.2] }, { at: [0, 1.2, 1.1], half: [7.3, 0.6, 1.4] }, { at: [0, 2.2, -7.1], half: [2.9, 1.8, 1.1] }],
+		exhausts: [], wingtips: [[7.2, 1.4, 0], [-7.2, 1.4, 0]], props: [2.9, -2.9, 5.2, -5.2].map((x) => [x, 1.02, 2.95]), tailAt: [0, 0.8, -8],
+		door: [0, -0.6, -8.6], flare: AIR_FLARE, exits: [[2.6, 0, -1], [-2.6, 0, -1], [2.6, 0, 3], [-2.6, 0, 3], [0, 0, -9.5]],
+		crew: [
+			{
+				role: "操縦士", seat: [0, 0.35, 3.4], tools: TRANSPORT_TOOLS, views: CFG.views, viewSet: "air", firstSlot: 0,
+				guide: ["輸送機の操縦席に乗りました。仲間が乗るのを待ち、ジャンプキーかスロットル切替で離陸します", "右クリックで 1:スロットル 2:フレア 3:脱出。4キーで視点切替。着地して止まると、また仲間を乗せられます"],
+			},
+			...PASSENGER_SEATS.map((seat) => ({
+				role: "乗客", seat, tools: PASSENGER_TOOLS, views: CFG.views, viewSet: "air", firstSlot: 0,
+				guide: ["輸送機に乗りました。1キーの「空挺降下」を右クリック、または !eject で、いつでも飛び降りられます"],
+			})),
+		],
+	},
+	tank: {
+		name: "主力戦車", noun: "戦車", command: "!tank", group: "tank", ground: true, scale: 1, hp: CFG.tank.hp, bulletMult: CFG.tank.bulletDamageMult,
+		parts: TANK_PARTS, parkedY: 0, core: [0, 1.1, 0],
+		hit: [{ at: [0, 0.8, 0.1], half: [1.85, 0.85, 3.4] }, { at: [0, 1.95, -0.3], half: [1.35, 0.75, 1.7] }],
+		flare: { label: "スモーク", durationMs: CFG.tank.smokeMs, cooldownMs: CFG.tank.smokeCooldownMs, mult: CFG.tank.smokeDamageMult },
+		exits: [[2.7, 0, 0], [-2.7, 0, 0], [0, 0, -4.2], [0, 0, 4.4], [2.7, 0, 2.5], [-2.7, 0, 2.5]],
+		crew: [
+			{
+				role: "操縦手兼砲手", seat: [0.25, 0.99, 0.1], mount: "turret", tools: TANK_TOOLS, views: CFG.tank.views, viewSet: "tank", firstSlot: 0,
+				gun: GUNS.coax, muzzles: [[0.3, 0.1, 1.7]], gunMount: "gun",
+				guide: ["戦車の操縦席に乗りました。W と S で前進・後退、A と D で旋回、しゃがみでブレーキ、ジャンプキーで見ている方向へ自動前進", "右クリックで 1:主砲 2:同軸機銃 3:スモーク 4:降車。5キーで視点切替"],
+			},
+			{
+				role: "車長兼副砲手", seat: [-0.6, 1.39, -0.55], mount: "turret", exposed: true, tools: COMMANDER_TOOLS, views: CFG.tank.views, viewSet: "tank", firstSlot: 0,
+				gun: GUNS.heavy, muzzles: [[0, 0.02, 1.9]], gunMount: "mg",
+				guide: ["戦車の車長席に乗りました。見ている方向へ重機関銃を撃てます", "右クリックで 1:重機関銃 2:降車。3キーで視点切替"],
+			},
+		],
+	},
+}
+
+const EYE_HEIGHT = 1.5
+const NECK_HEIGHT = 1.57 // プレイヤーの足元から首までの高さ（ゲーム画面の写真から計測）
+// ゲーム側の回転は、縦とロールの向きがこのコードの計算と逆（ゲーム画面の写真と照合して確認済み）
+const ROT_SIGN = [-1, 1, -1]
+const MAX_ROLL = 1 // 旋回で機体を傾ける最大の角度（ラジアン）。大きいほど操縦者の体が座席からはみ出す
+const TAKEOFF_SPEED = 5 // 離陸直後に最低限上昇する速さ
+const HOLD_GAP_MS = 260 // この間隔以内の右クリックは「押しっぱなし」とみなす
+const TOOL_COUNT = 7 // 操縦アイテムを置く可能性があるスロットの数
+const DB_BACKUP = "jetBackup"
+const DB_ENTITIES = "jetEntities"
+// 操縦中に書き換え、降機時に元へ戻すクライアントオプション
+const OPTION_KEYS = [
+	"gravityMultiplier",
+	"fallDamage",
+	"airFrictionScale",
+	"airAccScale",
+	"inventoryItemsMoveable",
+	"cameraPositionOffset",
+	"maxPlayerZoom",
+	"cameraTint",
+	"airJumpCount",
+	"jumpAmount",
+	"RightInfoText",
+]
+const BUTTON_KEY = "customButtons" // 戦車の走行キー。操縦手だけが使う
+const ALL_OPTION_KEYS = [...OPTION_KEYS, BUTTON_KEY]
+// 有効だと操縦を邪魔するので、操縦中だけ切るオプション（ジャンプ2回でゲーム側の飛行に切り替わるのを防ぐ）
+const OFF_KEYS = ["creative", "canFly"]
+const GLIDER_KEYS = ["fallDamage", "inventoryItemsMoveable"] // グライダーで降りている間も維持する
+const TANK_BUTTONS = [
+	{ id: "tankForward", icon: "arrow-up", keycode: CFG.tank.keys.forward, description: "前進" },
+	{ id: "tankBack", icon: "arrow-down", keycode: CFG.tank.keys.back, description: "後退" },
+	{ id: "tankLeft", icon: "arrow-left", keycode: CFG.tank.keys.left, description: "左へ旋回" },
+	{ id: "tankRight", icon: "arrow-right", keycode: CFG.tank.keys.right, description: "右へ旋回" },
+]
+
+// ============================================================================
+// 2. 状態
+// ============================================================================
+const jets = new Set() // 出ている機体と戦車。state は parked / active / wreck / removed
+const riders = new Map() // プレイヤーID -> 乗員 { pid, jet, index, crew, ... }
+const partJet = new Map() // メッシュID -> 機体
+const projectiles = new Set() // 飛んでいる弾と爆弾
+const bursts = [] // クラスター爆弾の、これから起きる爆発 { at, point, shot }
+const gliders = new Map() // プレイヤーID -> { startedAt, until, opts, slots }
+const altInput = new Map() // プレイヤーID -> { at, slot }
+const lastSummonAt = new Map()
+const lastView = new Map() // プレイヤーID -> 最後に選んだ視点 { air, tank }。次に乗ったときも使う
+const joinChecks = [] // 参加直後に操縦アイテムの残りを片付ける予約
+const liveEntities = new Set() // このコードが作って、まだ消していないエンティティ
+let entitiesDirty = false
+let entitiesSavedAt = 0
+let tickCount = 0
+let targetCache = null
+let targetCacheTick = -1
+let loggedErrors = 0
+
+// ============================================================================
+// 3. 汎用関数
+// ============================================================================
+// 同じ失敗が毎tick流れてチャットを埋めないよう、記録は最初の数件だけにする
+const logError = (e) => {
+	if (loggedErrors < 5) {
+		loggedErrors++
+		api.log("[JET] " + (e && e.message ? e.message : e))
+	}
+}
+// 失敗しても全体を止めない呼び出し。後片付けの途中で例外が出ても残りを続けるために使う
+const safe = (fn, fallback) => {
+	try {
+		return fn()
+	} catch (e) {
+		logError(e)
+		return fallback
+	}
+}
+// チーム戦の World Code が公開している関数を呼ぶ。無ければ undefined（単体でも動く）
+const askWar = (name, ...args) => {
+	const fn = globalThis[name]
+	return typeof fn === "function" ? safe(() => fn(...args), undefined) : undefined
+}
+const isAlly = (a, b) => {
+	const team = a && b && a !== b ? askWar("getWarTeam", a) : null
+	return !!team && team === askWar("getWarTeam", b)
+}
+// 機体は、召喚した人のチームの物として扱う。持ち主が降りたり抜けたりしても変わらない
+const isAllyJet = (id, jet) => !!id && !!jet.team && askWar("getWarTeam", id) === jet.team
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
+const add = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const len = (a) => Math.sqrt(dot(a, a))
+const norm = (a, fallback) => {
+	const l = len(a)
+	return l > 1e-6 ? [a[0] / l, a[1] / l, a[2] / l] : fallback
+}
+const jitter = (d, amount) => norm(d.map((v) => v + (Math.random() - 0.5) * 2 * amount), d)
+
+// 回転行列は R = Ry(yaw) * Rx(pitch) * Rz(roll)。正のピッチで機首が下がる
+const eulerToMat = (x, y, z) => {
+	const cx = Math.cos(x), sx = Math.sin(x)
+	const cy = Math.cos(y), sy = Math.sin(y)
+	const cz = Math.cos(z), sz = Math.sin(z)
+	return [
+		cy * cz + sy * sx * sz, -cy * sz + sy * sx * cz, sy * cx,
+		cx * sz, cx * cz, -sx,
+		-sy * cz + cy * sx * sz, sy * sz + cy * sx * cz, cy * cx,
+	]
+}
+const matMul = (a, b) => {
+	const r = new Array(9)
+	for (let i = 0; i < 3; i++) {
+		for (let j = 0; j < 3; j++) {
+			r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j]
+		}
+	}
+	return r
+}
+const matVec = (m, v) => [
+	m[0] * v[0] + m[1] * v[1] + m[2] * v[2],
+	m[3] * v[0] + m[4] * v[1] + m[5] * v[2],
+	m[6] * v[0] + m[7] * v[1] + m[8] * v[2],
+]
+const matTVec = (m, v) => [
+	m[0] * v[0] + m[3] * v[1] + m[6] * v[2],
+	m[1] * v[0] + m[4] * v[1] + m[7] * v[2],
+	m[2] * v[0] + m[5] * v[1] + m[8] * v[2],
+]
+const matToEuler = (m) => [
+	-Math.asin(clamp(m[5], -1, 1)),
+	Math.atan2(m[2], m[8]),
+	Math.atan2(m[3], m[4]),
+]
+// 角度が +180度 と -180度 の境目で一回転して見えないよう、前回値に近い表現へそろえる
+const nearAngle = (a, prev) => a + Math.round((prev - a) / (Math.PI * 2)) * Math.PI * 2
+
+for (const type of Object.values(TYPES)) {
+	type.mats = type.parts.map((p) => {
+		const m = p.rot ? eulerToMat(...p.rot) : null
+		return m && p.spin ? matMul(m, eulerToMat(...p.spin)) : m
+	})
+	type.reach = Math.max(...type.hit.map(({ at, half }) => Math.abs(at[2]) + half[2])) * type.scale // 中心から先端まで
+}
+
+// from から dir 方向に maxDist まで進み、最初の固体ブロックまでの距離を返す（無ければ -1）
+const blockDistance = (from, dir, maxDist) => {
+	const cell = from.map(Math.floor)
+	const step = dir.map((d) => (d > 0 ? 1 : -1))
+	const delta = dir.map((d) => (Math.abs(d) < 1e-9 ? Infinity : Math.abs(1 / d)))
+	const next = dir.map((d, i) =>
+		Math.abs(d) < 1e-9 ? Infinity : (d > 0 ? cell[i] + 1 - from[i] : from[i] - cell[i]) * delta[i],
+	)
+	let t = 0
+	while (t <= maxDist) {
+		if (api.getBlockSolidity(cell[0], cell[1], cell[2])) {
+			return t
+		}
+		const axis = next[0] < next[1] ? (next[0] < next[2] ? 0 : 2) : next[1] < next[2] ? 1 : 2
+		t = next[axis]
+		next[axis] += delta[axis]
+		cell[axis] += step[axis]
+	}
+	return -1
+}
+
+// 線分 from + dir * [0, maxDist] と、足元 feet から高さ h の縦線との最短距離が r 以下なら距離を返す
+const hitLifeform = (from, dir, maxDist, feet, h, r) => {
+	const rel = sub(feet, from)
+	let y = h / 2
+	let t = 0
+	for (let i = 0; i < 3; i++) {
+		t = clamp(dir[0] * rel[0] + dir[1] * (rel[1] + y) + dir[2] * rel[2], 0, maxDist)
+		y = clamp(dir[1] * t - rel[1], 0, h)
+	}
+	const d = [dir[0] * t - rel[0], dir[1] * t - rel[1] - y, dir[2] * t - rel[2]]
+	return dot(d, d) <= r * r ? t : -1
+}
+
+// 機体の傾きに合わせた箱との交差判定。当たらなければ -1
+const hitJet = (from, dir, maxDist, jet, grow) => {
+	const { hit, scale } = jet.type
+	const origin = matTVec(jet.mat, sub(from, jet.center))
+	const d = matTVec(jet.mat, dir)
+	let best = -1
+	for (const { at, half } of hit) {
+		let near = 0
+		let far = best >= 0 ? best : maxDist
+		for (let i = 0; i < 3 && near <= far; i++) {
+			const o = origin[i] - at[i] * scale
+			const h = half[i] * scale + grow
+			if (Math.abs(d[i]) < 1e-9) {
+				far = Math.abs(o) > h ? -1 : far
+				continue
+			}
+			const a = (-h - o) / d[i]
+			const b = (h - o) / d[i]
+			near = Math.max(near, Math.min(a, b))
+			far = Math.min(far, Math.max(a, b))
+		}
+		if (near <= far) {
+			best = near
+		}
+	}
+	return best
+}
+// 爆心から機体の表面までの距離
+const blastDistance = (point, jet) => {
+	const { hit, scale, blastInset } = jet.type
+	if (blastInset !== undefined) {
+		return Math.max(0, len(sub(jet.center, point)) - blastInset * scale)
+	}
+	const local = matTVec(jet.mat, sub(point, jet.center))
+	return Math.min(...hit.map(({ at, half }) => len(local.map((v, i) => Math.max(0, Math.abs(v - at[i] * scale) - half[i] * scale)))))
+}
+
+const sound = (name, volume, rate, pos, dist) =>
+	api.broadcastSound(name, volume, rate, { playerIdOrPos: pos, maxHearDist: dist, refDistance: 10 })
+
+const particles = (o) =>
+	api.playParticleEffect({
+		texture: o.texture || "square_particle",
+		pos1: o.pos1,
+		pos2: o.pos2 || o.pos1,
+		dir1: o.dir1,
+		dir2: o.dir2 || o.dir1,
+		minLifeTime: o.life[0],
+		maxLifeTime: o.life[1],
+		minEmitPower: o.power[0],
+		maxEmitPower: o.power[1],
+		minSize: o.size[0],
+		maxSize: o.size[1],
+		manualEmitCount: o.count,
+		gravity: o.gravity || [0, 0, 0],
+		colorGradients: o.colors,
+		velocityGradients: [{ timeFraction: 0, factor: 1, factor2: 1 }],
+		blendMode: o.blend === undefined ? 1 : o.blend,
+		hideDist: CFG.hideDist,
+	})
+const box = (c, r) => [c.map((v) => v - r), c.map((v) => v + r)]
+
+const FIRE_COLORS = [
+	{ timeFraction: 0, minColor: [255, 240, 170, 1], maxColor: [255, 200, 90, 1] },
+	{ timeFraction: 0.4, minColor: [255, 120, 20, 0.9], maxColor: [255, 70, 10, 0.9] },
+	{ timeFraction: 1, minColor: [70, 60, 60, 0], maxColor: [110, 100, 100, 0] },
+]
+// アフターバーナーの芯。青白く短く光らせ、その外側に FIRE_COLORS の炎を重ねる
+const BURNER_CORE_COLORS = [
+	{ timeFraction: 0, minColor: [215, 230, 255, 1], maxColor: [170, 200, 255, 1] },
+	{ timeFraction: 1, minColor: [255, 170, 90, 0], maxColor: [255, 130, 60, 0] },
+]
+const VAPOR_COLORS = [
+	{ timeFraction: 0, minColor: [245, 248, 255, 0.45], maxColor: [225, 235, 250, 0.45] },
+	{ timeFraction: 1, minColor: [240, 245, 255, 0], maxColor: [225, 235, 250, 0] },
+]
+const SMOKE_COLORS = [
+	{ timeFraction: 0, minColor: [225, 225, 225, 0.8], maxColor: [170, 170, 170, 0.8] },
+	{ timeFraction: 1, minColor: [120, 120, 120, 0], maxColor: [90, 90, 90, 0] },
+]
+const DARK_SMOKE_COLORS = [
+	{ timeFraction: 0, minColor: [70, 70, 70, 0.9], maxColor: [35, 35, 35, 0.9] },
+	{ timeFraction: 1, minColor: [30, 30, 30, 0], maxColor: [20, 20, 20, 0] },
+]
+const WHITE_SMOKE_COLORS = [
+	{ timeFraction: 0, minColor: [250, 250, 250, 0.95], maxColor: [225, 228, 230, 0.95] },
+	{ timeFraction: 0.7, minColor: [235, 238, 240, 0.8], maxColor: [215, 218, 222, 0.8] },
+	{ timeFraction: 1, minColor: [225, 228, 230, 0], maxColor: [205, 208, 212, 0] },
+]
+const DUST_COLORS = [
+	{ timeFraction: 0, minColor: [150, 128, 96, 0.8], maxColor: [120, 102, 78, 0.8] },
+	{ timeFraction: 1, minColor: [140, 122, 96, 0], maxColor: [115, 100, 80, 0] },
+]
+const PROP_COLORS = [{ timeFraction: 0, minColor: [70, 74, 78, 0.5], maxColor: [110, 114, 118, 0.35] }]
+const TRACER_COLORS = [{ timeFraction: 0, minColor: [255, 235, 140, 1], maxColor: [255, 190, 70, 1] }]
+const FLARE_COLORS = [
+	{ timeFraction: 0, minColor: [255, 255, 235, 1], maxColor: [255, 230, 150, 1] },
+	{ timeFraction: 1, minColor: [255, 140, 40, 0], maxColor: [255, 90, 20, 0] },
+]
+
+const SIGHT_COLORS = [{ timeFraction: 0, minColor: [255, 70, 50, 1], maxColor: [255, 70, 50, 1] }]
+
+const explosionEffect = (pos, scale) => {
+	const [lo, hi] = box(pos, 0.6 * scale)
+	particles({
+		pos1: lo, pos2: hi, dir1: [-1, -0.6, -1], dir2: [1, 1.2, 1], life: [0.3, 0.8],
+		power: [4 * scale, 11 * scale], size: [0.6 * scale, 1.5 * scale], count: 60, colors: FIRE_COLORS,
+	})
+	particles({
+		texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-1, 0, -1], dir2: [1, 1.5, 1], life: [0.8, 1.8],
+		power: [2 * scale, 5 * scale], size: [0.9 * scale, 2 * scale], count: 35, colors: DARK_SMOKE_COLORS,
+	})
+	sound("cannonFire1", 1, 0.7, pos, 120)
+	sound("firecracker2", 0.8, 0.5, pos, 120)
+}
+
+// ============================================================================
+// 4. エンティティの作成と削除（400個の枠を漏らさないための管理）
+// ============================================================================
+const track = (id) => {
+	liveEntities.add(id)
+	entitiesDirty = true
+	return id
+}
+// 日陰の面が真っ黒につぶれないよう、色の一部を自分で光る分に回す
+const shade = (color) => ({
+	diffuseColor: color.map((v) => Math.round(v * 0.6)),
+	emissiveColor: color.map((v) => Math.round(v * 0.45)),
+})
+const createBox = (opts) => {
+	const id = api.attemptCreateMeshEntity("Box", Object.assign({ hideDist: CFG.hideDist }, opts))
+	return id === null || id === undefined ? null : track(id)
+}
+// 中心が pos に来るように箱を置く。ゲーム側の位置の基準は箱の底面なので、高さの半分だけ下げる
+const placeBox = (id, pos, height, rot) => {
+	api.setPosition(id, pos[0], pos[1] - height / 2, pos[2])
+	api.setEntityRotation(id, rot[0] * ROT_SIGN[0], rot[1] * ROT_SIGN[1], rot[2] * ROT_SIGN[2])
+}
+const deleteEntity = (id, isAudio) => {
+	if (id === null) {
+		return
+	}
+	partJet.delete(id)
+	safe(() => (isAudio ? api.deleteAudioEntity(id) : api.deleteMeshEntity(id)))
+	liveEntities.delete(id)
+	entitiesDirty = true
+}
+
+// World Code を保存し直すと、変数は消えるのにメッシュだけ残ることがある。
+// 作成済みIDをロビーDBに控えておき、次の起動時に消す。
+const saveEntityList = (now) => {
+	entitiesDirty = false
+	entitiesSavedAt = now
+	safe(() => {
+		if (liveEntities.size === 0) {
+			api.deleteLobbyDbValue(DB_ENTITIES)
+		} else {
+			api.setLobbyDbValue(DB_ENTITIES, JSON.stringify({ t: now, ids: [...liveEntities] }))
+		}
+	})
+}
+const cleanUpAfterReload = (now) => {
+	const raw = safe(() => api.getLobbyDbValue(DB_ENTITIES), null)
+	if (raw) {
+		const saved = safe(() => JSON.parse(raw), null)
+		// 古い記録は別の起動のもので、IDが別の物を指しうるので使わない
+		if (saved && Array.isArray(saved.ids) && now - saved.t < 180000) {
+			for (const id of saved.ids) {
+				if (!safe(() => api.deleteMeshEntity(id), false)) {
+					safe(() => api.deleteAudioEntity(id))
+				}
+			}
+		}
+		saveEntityList(now)
+	}
+	for (const pid of api.getPlayerIds()) {
+		restoreFromBackup(pid, true)
+	}
+}
+
+// ============================================================================
+// 5. 持ち物とオプションの退避・復元
+// ============================================================================
+const isTool = (item) => !!(item && item.attributes && item.attributes.customAttributes && item.attributes.customAttributes.jetTool)
+
+const saveBackup = (pid, backup) => safe(() => api.setPlayerDbValue(pid, DB_BACKUP, JSON.stringify(backup)))
+const clearBackup = (pid) => safe(() => api.deletePlayerDbValue(pid, DB_BACKUP))
+
+const restoreSlots = (pid, slots) => {
+	for (let i = 0; i < TOOL_COUNT; i++) {
+		safe(() => {
+			const current = api.getItemSlot(pid, i)
+			const saved = slots[i]
+			if (!current || isTool(current)) {
+				if (saved) {
+					api.setItemSlot(pid, i, saved.name, saved.amount, saved.attributes)
+				} else if (current) {
+					api.setItemSlot(pid, i, "Air")
+				}
+			} else if (saved) {
+				api.giveItem(pid, saved.name, saved.amount, saved.attributes)
+			}
+		})
+	}
+}
+const restoreOptions = (pid, opts, keys) => {
+	for (const key of keys) {
+		const value = opts[key]
+		if (value === undefined) {
+			continue // 控えていない＝書き換えていない
+		}
+		safe(() => {
+			if (value === null) {
+				api.setClientOptionToDefault(pid, key)
+			} else {
+				api.setClientOption(pid, key, value)
+			}
+		})
+	}
+}
+// 飛行中にコード更新・切断があったプレイヤーの後始末
+const restoreFromBackup = (pid, withOptions) => {
+	const raw = safe(() => api.getPlayerDbValue(pid, DB_BACKUP), null)
+	if (!raw) {
+		return
+	}
+	const backup = safe(() => JSON.parse(raw), null)
+	if (backup) {
+		let hasTool = false
+		for (let i = 0; i < TOOL_COUNT; i++) {
+			hasTool = hasTool || isTool(safe(() => api.getItemSlot(pid, i), null))
+		}
+		// 操縦アイテムが残っていなければ復元済み。二重に渡さない
+		if (hasTool) {
+			restoreSlots(pid, backup.slots || [])
+		}
+		if (withOptions) {
+			restoreOptions(pid, backup.opts || {}, [...ALL_OPTION_KEYS, ...OFF_KEYS])
+			resetPilotLook(pid)
+			safe(() => api.preventFallDamageNextGrounding(pid))
+		}
+	}
+	clearBackup(pid)
+}
+const resetPilotLook = (pid) => {
+	safe(() => api.setPlayerPose(pid, "standing"))
+	safe(() => api.setCameraZoom(pid, api.getClientOption(pid, "playerZoom") || 0))
+	if (CFG.hidePilot) {
+		safe(() => api.setTargetedPlayerSettingForEveryone(pid, "opacity", 1, true))
+		safe(() => api.setPlayerOpacityForOnePlayer(pid, pid, 1))
+	}
+}
+
+// ============================================================================
+// 6. 機体
+// ============================================================================
+const say = (pid, text, color) => safe(() => api.sendMessage(pid, text, { color: color || "#9fd8ff" }))
+const crewOf = (jet) => jet.crew.filter(Boolean)
+
+const partOpts = (jet, index, tint) => {
+	const { size, color } = jet.type.parts[index]
+	const [width, height, depth] = size.map((v) => v * jet.type.scale)
+	return { width, height, depth, hideDist: CFG.hideDist, ...(tint ? { diffuseColor: tint, emissiveColor: tint } : shade(color)) }
+}
+
+// 風防の濃さ。飛行中は、ほかの人から見ると操縦者の体が遅れて機体の外に見えてしまうので体を隠し、
+// 空の座席が目立たないよう風防も濃くする。操縦者本人には showPartTo で透けたまま見せる
+const tintPart = (jet, index) => {
+	const { opacity, flyingOpacity } = jet.type.parts[index]
+	if (opacity) {
+		safe(() => api.setPlayerOpacity(jet.parts[index].id, jet.pilot ? flyingOpacity : opacity))
+	}
+}
+const createPart = (jet, index) => {
+	const id = createBox(partOpts(jet, index, null))
+	if (id === null) {
+		return false
+	}
+	jet.parts[index] = { id, rot: [0, 0, 0] }
+	partJet.set(id, jet)
+	tintPart(jet, index)
+	setPartInteraction(jet, id)
+	for (const m of crewOf(jet)) {
+		if (isCockpit(m) || jet.type.parts[index].opacity) {
+			showPartTo(m, index, !isCockpit(m))
+		}
+	}
+	return true
+}
+// 一人称では自分の機体が画面をふさぐので、本人にだけ見えなくする
+const viewOf = (m) => m.crew.views[m.view]
+const isCockpit = (m) => viewOf(m).zoom <= 0
+const showPartTo = (m, index, visible) => {
+	const p = m.jet.parts[index]
+	if (p) {
+		safe(() => api.setPlayerOpacityForOnePlayer(m.pid, p.id, visible ? m.jet.type.parts[index].opacity || 1 : 0))
+	}
+}
+const showJetTo = (m, visible) => m.jet.type.parts.forEach((_, index) => showPartTo(m, index, visible))
+
+const hasFreeSeat = (jet) => jet.state === "parked" || (jet.state === "active" && jet.crew.length > 1 && jet.crew.includes(null))
+// 空席があれば右クリックで乗れる。操縦中は敵から撃てるが、乗員の照準は自機に吸われない
+const setPartInteraction = (jet, id) => {
+	safe(() => {
+		const open = hasFreeSeat(jet)
+		api.setTargetedPlayerSettingForEveryone(id, "canAttack", jet.state !== "wreck", true)
+		api.setTargetedPlayerSettingForEveryone(id, "interactable", open, true)
+		if (open) {
+			api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", jet.type.noun + "に乗る", true)
+		}
+		for (const m of crewOf(jet)) {
+			api.setOtherEntitySettings(m.pid, id, { canAttack: false, interactable: false })
+		}
+	})
+}
+const refreshInteraction = (jet) => {
+	jet.parts.forEach((p, index) => {
+		if (p) {
+			tintPart(jet, index)
+			setPartInteraction(jet, p.id)
+			if (jet.type.parts[index].opacity) {
+				crewOf(jet).forEach((m) => showPartTo(m, index, !isCockpit(m)))
+			}
+		}
+	})
+}
+
+// 部品や席が乗っている台の向きと位置。指定が無ければ機体そのもの
+const NO_OFFSET = [0, 0, 0]
+const mountOf = (jet, mount) => (mount ? jet.mounts[mount] : { mat: jet.mat, at: NO_OFFSET })
+// 機体の座標を、機体の中心からのずれに直す
+const offsetOf = (jet, local, mount) => {
+	const { mat, at } = mountOf(jet, mount)
+	return add(at, matVec(mat, local), jet.type.scale)
+}
+// いま描いている機体の上の点
+const pointOn = (jet, local, mount) => add(jet.drawn, offsetOf(jet, local, mount), 1)
+const coreOf = (jet) => add(jet.center, offsetOf(jet, jet.type.core), 1)
+const seatNeck = (m, origin) => add(origin, offsetOf(m.jet, m.crew.seat, m.crew.mount), 1)
+
+// 操縦者の首が座席に来るように、機体の中心を決める。機体は操縦者の首を軸に傾く
+const seatPilot = (jet) => {
+	jet.center = add(jet.neck, offsetOf(jet, jet.type.crew[0].seat), -1)
+}
+
+const placeJet = (jet) => {
+	const { parts, mats, scale } = jet.type
+	const origin = jet.state === "active" ? add(jet.center, jet.lead, 1) : jet.center
+	jet.drawn = origin
+	for (let i = 0; i < parts.length; i++) {
+		const p = jet.parts[i]
+		if (!p) {
+			continue
+		}
+		const { mat } = mountOf(jet, parts[i].mount)
+		const euler = matToEuler(mats[i] ? matMul(mat, mats[i]) : mat)
+		for (let k = 0; k < 3; k++) {
+			p.rot[k] = nearAngle(euler[k], p.rot[k])
+		}
+		placeBox(p.id, pointOn(jet, parts[i].pos, parts[i].mount), parts[i].size[1] * scale, p.rot)
+	}
+	if (jet.audio !== null) {
+		api.setPosition(jet.audio, origin[0], origin[1], origin[2])
+	}
+}
+
+const removeAudio = (jet) => {
+	deleteEntity(jet.audio, true)
+	jet.audio = null
+}
+const removeJet = (jet) => {
+	for (const m of crewOf(jet)) {
+		releaseRider(m, "none", api.now()) // 残っている乗員がいれば、必ず先に解放する
+	}
+	if (jets.delete(jet) && jet.state !== "wreck") {
+		askWar("onWarJetLost", jet.owner, false, jet.type.group)
+	}
+	jet.state = "removed"
+	for (let i = 0; i < jet.parts.length; i++) {
+		if (jet.parts[i]) {
+			deleteEntity(jet.parts[i].id, false)
+			jet.parts[i] = null
+		}
+	}
+	removeAudio(jet)
+}
+
+// 足元付近の地面の高さを探す
+const findGroundY = (x, y, z) => {
+	const bx = Math.floor(x)
+	const bz = Math.floor(z)
+	for (let by = Math.floor(y) + 3; by >= Math.floor(y) - 6; by--) {
+		if (api.getBlockSolidity(bx, by, bz) && !api.getBlockSolidity(bx, by + 1, bz)) {
+			return by + 1
+		}
+	}
+	return y
+}
+
+// 近くにある、空席のある味方の機体
+const findNearby = (pid, type) => {
+	const pos = api.getPosition(pid)
+	let best = null
+	for (const jet of jets) {
+		const dist = len(sub(jet.center, pos))
+		if (jet.type === type && hasFreeSeat(jet) && !isEnemyJet(pid, jet) && dist <= CFG.boardRange + type.reach && (!best || dist < best.dist)) {
+			best = { jet, dist }
+		}
+	}
+	return best && best.jet
+}
+const isEnemyJet = (pid, jet) => askWar("getWarTeam", pid) !== jet.team
+
+// pad を渡すと、本人の前ではなく滑走路など決まった場所 { spots, dir } に出す。spots は候補の位置の一覧
+const summon = (pid, typeId, now, pad) => {
+	const type = TYPES[typeId]
+	const { noun, group } = type
+	if (riders.has(pid)) {
+		say(pid, "すでに搭乗中です。降りるには !eject")
+		return
+	}
+	if (!api.isAlive(pid)) {
+		return
+	}
+	const pos = api.getPosition(pid)
+	for (const jet of jets) {
+		if (jet.owner === pid && jet.state === "parked" && jet.type.group === group && crewOf(jet).length === 0) {
+			if (jet.type === type && len(sub(jet.center, pos)) <= CFG.boardRange + type.reach) {
+				boardJet(pid, jet, now)
+				return
+			}
+			removeJet(jet)
+		}
+	}
+	// 複数人で乗る機体は、近くの味方の物に空席があればそこへ乗る
+	const shared = type.crew.length > 1 && !pad ? findNearby(pid, type) : null
+	if (shared) {
+		boardJet(pid, shared, now)
+		return
+	}
+	if (now - (lastSummonAt.get(pid) || 0) < CFG.summonCooldownMs) {
+		say(pid, "少し待ってから召喚してください", "#ffcf6b")
+		return
+	}
+	const count = [...jets].filter((jet) => !!jet.type.ground === !!type.ground).length
+	if (count >= (type.ground ? CFG.maxTanks : CFG.maxJets)) {
+		say(pid, `ワールド内の${noun}が上限に達しています`, "#ff8f8f")
+		return
+	}
+	const team = askWar("getWarTeam", pid)
+	if (team && [...jets].some((jet) => jet.owner === pid && jet.state === "active" && jet.type.group === group)) {
+		say(pid, `あなたが出した${noun}を、味方が使っています`, "#ffcf6b")
+		return
+	}
+	if (askWar("canSpawnWarJet", pid, group) === false) {
+		say(pid, askWar("getWarJetRefusal", pid, group) || `今は${noun}を出撃できません`, "#ffcf6b")
+		return
+	}
+	const dir = (pad && pad.dir) || api.getPlayerFacingInfo(pid).dir
+	const flat = norm([dir[0], 0, dir[2]], [0, 0, 1])
+	const yaw = Math.atan2(flat[0], flat[2])
+	const spots = pad ? pad.spots : [0, 1, -1, 2].map((turn) => {
+		const angle = yaw + (turn * Math.PI) / 2
+		return add(pos, [Math.sin(angle), 0, Math.cos(angle)], type.reach + 1.54)
+	})
+	const stand = type.ground ? findTankSpot(spots, yaw) : { spot: spots[0], y: findGroundY(spots[0][0], spots[0][1], spots[0][2]) }
+	if (!stand) {
+		say(pid, pad ? "出撃する場所がふさがっています。前の戦車がどくまで待ってください" : "ここには戦車を出せる広さがありません。平らな開けた場所で使ってください", "#ffcf6b")
+		return
+	}
+	const jet = {
+		type,
+		owner: pid,
+		team,
+		crew: new Array(type.crew.length).fill(null),
+		pilot: null, // 操縦席にいる人のID
+		state: "parked",
+		hp: type.hp,
+		bombs: type.bomb ? type.bomb.load : 0,
+		center: [stand.spot[0], stand.y + type.parkedY * type.scale, stand.spot[2]],
+		lead: [0, 0, 0],
+		vel: [0, 0, 0],
+		speed: 0,
+		forward: flat,
+		yaw,
+		roll: 0,
+		mat: eulerToMat(0, yaw, 0),
+		parts: new Array(type.parts.length).fill(null),
+		audio: null,
+		parkedUntil: now + CFG.parkedDespawnMs,
+		rebuildAt: 0,
+		errors: 0,
+		lastBlast: null,
+	}
+	if (type.ground) {
+		Object.assign(jet, { tops: stand.tops, pitch: 0, fall: 0, turretYaw: 0, gunPitch: 0, mgYaw: 0, mgPitch: 0, recoil: 0, settled: false })
+		updateMounts(jet)
+	}
+	for (let i = 0; i < type.parts.length; i++) {
+		if (!createPart(jet, i)) {
+			removeJet(jet)
+			say(pid, "メッシュの上限に達しているため召喚できません", "#ff8f8f")
+			return
+		}
+	}
+	jets.add(jet)
+	placeJet(jet)
+	askWar("onWarJetSpawned", pid, group)
+	lastSummonAt.set(pid, now)
+	sound("carEngineStart", 0.6, 0.8, jet.center, 40)
+	say(pid, `${noun}を召喚しました。機体を右クリック、または近くでもう一度 ${type.command} で搭乗`)
+}
+
+// ============================================================================
+// 7. 搭乗と降機
+// ============================================================================
+const isAirborne = (jet) => blockDistance(jet.center, [0, -1, 0], jet.type.parkedY * jet.type.scale + 3) < 0
+
+const boardJet = (pid, jet, now) => {
+	if ((jet.state !== "parked" && jet.state !== "active") || riders.has(pid) || !api.isAlive(pid)) {
+		return
+	}
+	const { type } = jet
+	const index = jet.crew.indexOf(null)
+	const total = jet.crew.length
+	if (index < 0) {
+		say(pid, `満員です（${total}/${total}）`, "#ffcf6b")
+		return
+	}
+	if (jet.state === "active" && (type.ground ? Math.abs(jet.speed) > 3 : jet.speed > 1 || isAirborne(jet))) {
+		say(pid, `動いている${type.noun}には乗れません。止まってもらってから乗ってください`, "#ffcf6b")
+		return
+	}
+	endGlide(pid)
+
+	const crew = type.crew[index]
+	const backup = { slots: [], opts: {} }
+	for (let i = 0; i < crew.tools.length; i++) {
+		const item = api.getItemSlot(pid, i)
+		backup.slots.push(item && !isTool(item) ? { name: item.name, amount: item.amount, attributes: item.attributes } : null)
+	}
+	const drivesTank = type.ground && index === 0
+	for (const key of drivesTank ? ALL_OPTION_KEYS : OPTION_KEYS) {
+		const value = safe(() => api.getClientOption(pid, key), null)
+		backup.opts[key] = value === undefined ? null : value
+	}
+	const turnOff = OFF_KEYS.filter((key) => safe(() => api.getClientOption(pid, key), false) === true)
+	for (const key of turnOff) {
+		backup.opts[key] = true
+	}
+	saveBackup(pid, backup)
+
+	const m = {
+		pid, jet, index, crew, backup,
+		view: 0, viewAt: 0, weaponSlot: crew.firstSlot, hudText: "",
+		gunUntil: 0, nextShotAt: 0, barrel: 1,
+		keys: new Set(), auto: false, // 戦車の走行キー
+		link: newLink(), bodyShown: null,
+	}
+	jet.crew[index] = m
+	riders.set(pid, m)
+	if (index === 0) {
+		jet.pilot = pid
+		if (type.ground) {
+			startDriving(jet, now)
+		} else {
+			startFlying(jet, now)
+		}
+	}
+	refreshInteraction(jet)
+
+	const neck = seatNeck(m, jet.center)
+	const floor = jet.center[1] - type.parkedY * type.scale
+	const seat = [neck[0], Math.max(neck[1] - NECK_HEIGHT, floor + 0.1), neck[2]] // 足が地面に埋まらない高さ
+	api.setPosition(pid, seat[0], seat[1], seat[2])
+	if (index === 0 && !type.ground) {
+		jet.neck = add(seat, [0, NECK_HEIGHT, 0], 1)
+		jet.lastSeen = jet.neck
+		seatPilot(jet)
+	}
+	// 乗る直前は機体を見下ろしているので、そのまま地面へ突っ込まないよう機首の少し上を向かせる
+	safe(() => api.setCameraDirection(pid, norm([jet.forward[0], type.ground ? 0 : 0.12, jet.forward[2]], jet.forward)))
+
+	api.setClientOptions(pid, {
+		gravityMultiplier: 0,
+		fallDamage: false,
+		airFrictionScale: 0,
+		airAccScale: 0,
+		inventoryItemsMoveable: false,
+		maxPlayerZoom: Math.max(15, ...crew.views.map((view) => view.zoom)),
+		airJumpCount: 1000, // 空中でもジャンプキーを受け取るため
+		jumpAmount: 1,
+		...(drivesTank ? { [BUTTON_KEY]: TANK_BUTTONS } : {}),
+		...Object.fromEntries(turnOff.map((key) => [key, false])),
+	})
+	crew.tools.forEach((tool, i) =>
+		api.setItemSlot(pid, i, tool.item, 1, {
+			customDisplayName: tool.name,
+			customDescription: tool.desc,
+			customAttributes: { jetTool: i + 1 },
+		}),
+	)
+	api.setSelectedInventorySlotI(pid, crew.firstSlot)
+	altInput.set(pid, { at: now, slot: crew.firstSlot })
+	safe(() => api.setPlayerPose(pid, crew.exposed ? "standing" : "sitting"))
+	setView(m, (lastView.get(pid) || {})[crew.viewSet] || 0)
+	if (!isCockpit(m)) {
+		showJetTo(m, true)
+	}
+	showBody(m, false)
+	crew.guide.forEach((line) => say(pid, line))
+	for (const other of crewOf(jet)) {
+		if (other !== m) {
+			say(other.pid, `${api.getEntityName(pid)} が乗りました（${crewOf(jet).length}/${total}）`)
+			safe(() => api.playSound(other.pid, "carDoorClose", 0.5, 1))
+		}
+	}
+}
+const startEngine = (jet, name, volume, rate) => {
+	removeAudio(jet)
+	jet.audio = safe(() => {
+		const c = jet.center
+		const id = api.attemptCreateAudioEntity(c[0], c[1], c[2], name, volume, { refDistance: 10, maxHearDist: 90, rate })
+		return id === null || id === undefined ? null : track(id)
+	}, null)
+}
+const startFlying = (jet, now) => {
+	const { modes, waitForCrew } = jet.type
+	Object.assign(jet, {
+		state: "active",
+		hold: !!waitForCrew, // true の間は離陸せず、乗客を待つ
+		mode: 1,
+		speed: 0,
+		roll: 0,
+		lead: [0, 0, 0],
+		ahead: [0, 0, 0],
+		delayMs: CFG.leadMs ? Math.max(0, CFG.leadMs - CFG.renderDelayMs) : 150,
+		order: [0, 0, 0],
+		orders: [],
+		flow: 1,
+		lift: { y: 0, sent: 0, total: 0, count: 0 },
+		braking: false,
+		boostAt: 0,
+		liftOffAt: now + 300, // 座席への移動が相手に届くのを待ってから浮く
+		takeoffUntil: now + 1300,
+		graceUntil: now + 2000,
+		invulnUntil: 0,
+		blockedTicks: 0,
+		missileReadyAt: 0,
+		bombReadyAt: 0,
+		rearmAt: 0,
+		flareReadyAt: 0,
+		flareUntil: 0,
+		missileSide: 1,
+	})
+	startEngine(jet, "rocketEngineLoop", modes[1].engineVol, modes[1].engineRate)
+	setNozzleGlow(jet, 1)
+}
+
+const setView = (m, index) => {
+	const wasCockpit = isCockpit(m)
+	m.view = index
+	const { zoom, lift } = viewOf(m)
+	lastView.set(m.pid, { ...lastView.get(m.pid), [m.crew.viewSet]: index })
+	safe(() => api.setClientOption(m.pid, "cameraPositionOffset", [0, lift, 0]))
+	safe(() => api.setCameraZoom(m.pid, zoom))
+	if (isCockpit(m) !== wasCockpit) {
+		showJetTo(m, wasCockpit)
+	}
+}
+// ほかの人の画面に、乗員の体を見せるかどうか。本人には、いつも座席の自分が見える
+const showBody = (m, visible) => {
+	if (CFG.hidePilot && m.bodyShown !== visible) {
+		m.bodyShown = visible
+		safe(() => api.setTargetedPlayerSettingForEveryone(m.pid, "opacity", visible ? 1 : 0, true))
+		safe(() => api.setPlayerOpacityForOnePlayer(m.pid, m.pid, 1))
+	}
+}
+
+// 乗員を席から外し、元の状態へ戻す。機体の処理は呼び出し側が行う
+// how は "glide"（グライダーで飛び降りる）、"side"（機体の横へ降りる）、"none"（その場で解放するだけ）
+const releaseRider = (m, how, now) => {
+	const { pid, jet } = m
+	riders.delete(pid)
+	altInput.delete(pid)
+	if (isCockpit(m)) {
+		showJetTo(m, true) // 残骸や駐機中の機体は本人にも見えるように戻す
+	}
+	jet.crew[m.index] = null
+	if (m.index === 0) {
+		jet.pilot = null
+	}
+	const { slots, opts } = m.backup
+	restoreSlots(pid, slots)
+	resetPilotLook(pid)
+	safe(() => api.preventFallDamageNextGrounding(pid))
+	if (how === "glide") {
+		restoreOptions(pid, opts, [...ALL_OPTION_KEYS.filter((k) => !GLIDER_KEYS.includes(k)), ...OFF_KEYS])
+		startGlide(m, now)
+		return
+	}
+	restoreOptions(pid, opts, [...ALL_OPTION_KEYS, ...OFF_KEYS])
+	clearBackup(pid)
+	if (how === "side") {
+		safe(() => stepOut(m))
+	}
+}
+// 機体の横の、立てる場所へ降ろす。無ければ機体の上に出す
+const stepOut = ({ pid, jet, index }) => {
+	const { type } = jet
+	const { exits } = type
+	const floor = jet.center[1] - type.parkedY * type.scale
+	const flat = eulerToMat(0, jet.yaw, 0)
+	api.setVelocity(pid, 0, 0, 0)
+	for (let i = 0; i < exits.length; i++) {
+		const local = exits[(i + index) % exits.length] // 席ごとに別の側から試し、同じ場所に重ならないようにする
+		const [x, , z] = add(jet.center, matVec(flat, local), type.scale)
+		const y = findGroundY(x, floor, z)
+		const [bx, by, bz] = [x, y, z].map(Math.floor)
+		if (Math.abs(y - floor) < 3 && !api.getBlockSolidity(bx, by, bz) && !api.getBlockSolidity(bx, by + 1, bz)) {
+			api.setPosition(pid, x, y + 0.1, z)
+			return
+		}
+	}
+	const top = type.ground ? 2.6 : 1.5 * type.scale
+	api.setPosition(pid, jet.center[0], jet.center[1] + top, jet.center[2])
+}
+
+// 操縦士は上へ射出し、乗客は機体の後ろから飛び降りる。どちらもハンググライダーを持たせる。
+// 落ち始めるとゲーム側の機能で滑空が始まる
+const startGlide = (m, now) => {
+	const { pid, jet, index, backup } = m
+	const { forward, type } = jet
+	// 着地まで借りるのは先頭のスロットだけなので、控えもその1個だけにする
+	const kept = [backup.slots[0]]
+	saveBackup(pid, { slots: kept, opts: backup.opts })
+	gliders.set(pid, { startedAt: now, until: now + CFG.gliderMaxMs, opts: backup.opts, slots: kept })
+	safe(() => {
+		api.setItemSlot(pid, 0, CFG.gliderItem, null, {
+			customDisplayName: index === 0 ? "脱出用グライダー" : "降下用グライダー",
+			customDescription: "持っている間、見ている方向へ滑空する。着地すると消える",
+			customAttributes: { jetTool: 99 },
+		})
+		api.setSelectedInventorySlotI(pid, 0)
+		if (index > 0 && type.door) {
+			const spread = [(index % 3) - 1, 0, 0]
+			const out = add(jet.center, offsetOf(jet, add(type.door, spread, 1)), 1)
+			// 後ろがふさがっていれば、機体の中からそのまま落ちる
+			if (!api.getBlockSolidity(out.map(Math.floor)) && !api.getBlockSolidity(out.map((v, i) => Math.floor(i === 1 ? v + 1 : v)))) {
+				api.setPosition(pid, out[0], out[1], out[2])
+			}
+			const speed = Math.max(4, jet.speed * 0.5)
+			api.setVelocity(pid, forward[0] * speed, -2, forward[2] * speed)
+		} else {
+			api.setVelocity(pid, forward[0] * 6, CFG.ejectUpSpeed, forward[2] * 6)
+		}
+		const pos = api.getPosition(pid)
+		sound("firecracker3", 0.7, 0.8, pos, 60)
+		particles({
+			texture: "pixel_puff_6", pos1: pos, dir1: [-1, -1, -1], dir2: [1, 0, 1], life: [0.4, 0.9],
+			power: [2, 5], size: [0.5, 1], count: 20, colors: SMOKE_COLORS,
+		})
+	})
+}
+const endGlide = (pid) => {
+	const glide = gliders.get(pid)
+	if (!glide) {
+		return
+	}
+	gliders.delete(pid)
+	restoreSlots(pid, glide.slots)
+	restoreOptions(pid, glide.opts, GLIDER_KEYS)
+	safe(() => api.preventFallDamageNextGrounding(pid))
+	clearBackup(pid)
+}
+const tickGlide = (pid, glide, now) => {
+	if (!api.isAlive(pid) || now >= glide.until) {
+		endGlide(pid)
+		return
+	}
+	if (now - glide.startedAt < 500) {
+		return
+	}
+	const standing = api.getBlockCoordinatesPlayerStandingOn(pid).length > 0
+	if (standing || /Water|Lava/.test(api.getBlock(api.getPosition(pid).map(Math.floor)))) {
+		endGlide(pid)
+	}
+}
+
+
+// 操縦士以外の乗員を全員降ろす。空中なら全員がグライダーで飛び降りる
+const evacuate = (jet, airborne, now) => {
+	for (const m of crewOf(jet)) {
+		if (m.index > 0) {
+			releaseRider(m, airborne ? "glide" : "side", now)
+			say(m.pid, airborne ? "機体を離れました。グライダーで見ている方向へ滑空できます" : `${jet.type.noun}から降りました`)
+		}
+	}
+}
+
+// 地面のそばならそのまま降り、空中なら射出する
+const leaveJet = (pid, now) => {
+	const m = riders.get(pid)
+	if (!m) {
+		return
+	}
+	const { jet } = m
+	const { type } = jet
+	if (type.ground) {
+		leaveTank(m, now)
+		return
+	}
+	if (m.index > 0) {
+		const jump = isAirborne(jet)
+		releaseRider(m, jump ? "glide" : "side", now)
+		refreshInteraction(jet)
+		say(pid, jump ? "空挺降下。グライダーで見ている方向へ滑空できます。着地すると自動で片付きます" : "輸送機から降りました")
+		if (jump && jet.pilot) {
+			say(jet.pilot, `${api.getEntityName(pid)} が降下しました（残り ${crewOf(jet).length}/${jet.crew.length}）`)
+		}
+		return
+	}
+	const feet = add(jet.neck, [0, 0.2 - NECK_HEIGHT, 0], 1)
+	const ground = blockDistance(feet, [0, -1, 0], 2.5)
+	if (ground < 0 || jet.speed > type.modes[0].speed + 4) {
+		evacuate(jet, true, now)
+		releaseRider(m, "glide", now)
+		explosionEffect(jet.center, 0.7)
+		removeJet(jet)
+		say(pid, "緊急脱出しました。グライダーで見ている方向へ滑空できます")
+		return
+	}
+	api.setVelocity(pid, 0, 0, 0)
+	evacuate(jet, false, now)
+	if (!CFG.keepJetWhenLanded) {
+		releaseRider(m, "none", now)
+		removeJet(jet)
+		say(pid, "降機しました。機体は格納されました")
+		return
+	}
+	releaseRider(m, "none", now)
+	removeAudio(jet)
+	Object.assign(jet, {
+		state: "parked", vel: [0, 0, 0], lead: [0, 0, 0], speed: 0, roll: 0,
+		mat: eulerToMat(0, jet.yaw, 0), parkedUntil: now + CFG.parkedDespawnMs,
+	})
+	jet.center = [jet.center[0], feet[1] - ground + type.parkedY * type.scale, jet.center[2]]
+	setNozzleGlow(jet, 0)
+	refreshInteraction(jet)
+	placeJet(jet)
+	stepOut(m)
+	say(pid, "降機しました")
+}
+// 戦車は、降りてもその場に残る。車長が残っていれば、機関銃はそのまま撃てる
+const leaveTank = (m, now) => {
+	const { pid, jet } = m
+	releaseRider(m, "side", now)
+	if (m.index === 0) {
+		parkTank(jet, now)
+		crewOf(jet).forEach((other) => say(other.pid, "操縦手が降りました。操縦するには、一度降りてから乗り直してください", "#ffcf6b"))
+	}
+	refreshInteraction(jet)
+	say(pid, "戦車から降りました")
+}
+const parkTank = (jet, now) => {
+	removeAudio(jet)
+	Object.assign(jet, { state: "parked", vel: [0, 0, 0], lead: [0, 0, 0], speed: 0, braking: false, parkedUntil: now + CFG.parkedDespawnMs })
+}
+
+// ============================================================================
+// 8. ダメージと撃墜
+// ============================================================================
+const damageJet = (jet, amount, attackerId, now) => {
+	if (jet.state === "wreck" || jet.state === "removed" || !(amount > 0) || now < (jet.invulnUntil || 0)) {
+		return false
+	}
+	if (isAllyJet(attackerId, jet)) {
+		return false
+	}
+	jet.hp -= now < (jet.flareUntil || 0) ? amount * jet.type.flare.mult : amount
+	for (const m of crewOf(jet)) {
+		safe(() => {
+			api.shakePlayerCamera(m.pid, 0.25, 200)
+			api.playSound(m.pid, "rpgMetalPot1", 0.6, 1)
+			if (jet.hp > 0 && jet.hp < jet.type.hp * 0.3) {
+				api.playSound(m.pid, "beep", 0.5, 1.6)
+			}
+		})
+	}
+	if (jet.hp <= 0) {
+		destroyJet(jet, attackerId, now)
+	}
+	return true
+}
+// ゲーム側の武器で受けたダメージ。爆発は、部品や乗員の数だけ重ねて届くことがあるので、いちばん大きい1回分だけを数える
+const EXPLOSIVE_ITEM = /RPG|Rocket|Grenade|Bomb|TNT|Dynamite|Launcher|Cannon/i
+const damageFromGame = (jet, amount, attackerId, item, cause, now) => {
+	if (cause !== "Explosion" && !(cause !== "Gun" && EXPLOSIVE_ITEM.test(item || ""))) {
+		return damageJet(jet, amount * (jet.type.bulletMult || 1), attackerId, now)
+	}
+	const last = jet.lastBlast
+	const same = last && last.by === attackerId && now - last.at < 100
+	const extra = same ? amount - last.amount : amount
+	if (extra <= 0) {
+		return false
+	}
+	jet.lastBlast = { by: attackerId, at: now, amount }
+	return damageJet(jet, extra, attackerId, now)
+}
+
+const destroyJet = (jet, attackerId, now) => {
+	const { type } = jet
+	const crew = crewOf(jet)
+	explosionEffect(coreOf(jet), type.ground ? 1.7 : 1.2)
+	for (const m of crew) {
+		releaseRider(m, type.ground ? "side" : "glide", now)
+		say(m.pid, type.ground ? "戦車が破壊されました" : "機体が破壊されました", "#ff8f8f")
+		if (CFG.pilotDamageOnDestroy > 0) {
+			hurt(attackerId || m.pid, m.pid, CFG.pilotDamageOnDestroy, "RPG", "Explosion", null)
+		}
+	}
+	if (crew.length > 0 && attackerId && !crew.some((m) => m.pid === attackerId)) {
+		say(attackerId, type.ground ? "敵戦車を撃破しました" : "敵機を撃墜しました", "#ffd27a")
+		askWar("onWarVehicleDestroyed", attackerId, type.group)
+	}
+	removeAudio(jet)
+	// 残骸は煙を引いて落ち（戦車はその場で燃え）、着地か時間切れで全メッシュを消す
+	jet.state = "wreck"
+	askWar("onWarJetLost", jet.owner, true, type.group)
+	jet.wreckUntil = now + (type.ground ? 5000 : 3000)
+	refreshInteraction(jet)
+	if (type.ground) {
+		jet.gunPitch = -0.14 // 砲身を力なく下げ、車体を黒く焦がす
+		updateMounts(jet)
+		placeJet(jet)
+		jet.parts.forEach((p, i) => p && safe(() => api.updateMeshEntity(p.id, "Box", partOpts(jet, i, i % 2 ? [26, 25, 24] : [38, 35, 32]))))
+	}
+}
+
+const darkSmoke = (center, r, count) => {
+	const [lo, hi] = box(center, r)
+	particles({
+		texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-0.4, 0.4, -0.4], dir2: [0.4, 1.4, 0.4],
+		life: [0.6, 1.3], power: [1, 3], size: [0.7, 1.4], count, colors: DARK_SMOKE_COLORS,
+	})
+}
+const tickWreck = (jet, now, dt) => {
+	if (jet.type.ground) {
+		if (now >= jet.wreckUntil) {
+			explosionEffect(coreOf(jet), 1)
+			removeJet(jet)
+		} else if (tickCount % 2 === 0) {
+			const core = coreOf(jet)
+			darkSmoke(core, 0.9, 5)
+			const [lo, hi] = box(core, 0.7)
+			particles({ pos1: lo, pos2: hi, dir1: [-0.3, 1, -0.3], dir2: [0.3, 2, 0.3], life: [0.3, 0.7], power: [1, 3], size: [0.3, 0.7], count: 4, colors: FIRE_COLORS })
+		}
+		return
+	}
+	jet.vel = [jet.vel[0] * 0.98, jet.vel[1] - 22 * dt, jet.vel[2] * 0.98]
+	const dist = len(jet.vel) * dt
+	const dir = norm(jet.vel, [0, -1, 0])
+	const hit = blockDistance(jet.center, dir, dist + 0.8)
+	if (hit >= 0 || now >= jet.wreckUntil) {
+		explosionEffect(jet.center, 1.4)
+		removeJet(jet)
+		return
+	}
+	jet.center = add(jet.center, jet.vel, dt)
+	jet.forward = norm(add(jet.forward, dir, 0.12), dir)
+	jet.roll += 5 * dt
+	updateAttitude(jet)
+	placeJet(jet)
+	darkSmoke(jet.center, 0.6, 6)
+}
+
+// プレイヤー・モブへのダメージ。撃った本人がもういなければ自傷扱いにする
+const hurt = (attackerId, targetId, amount, item, cause, dir) =>
+	safe(() => {
+		if (isAlly(attackerId, targetId)) {
+			return false
+		}
+		const eId = api.playerIsInGame(attackerId) ? attackerId : targetId
+		const opts = {
+			eId, hitEId: targetId, attemptedDmgAmt: Math.max(1, Math.round(amount)), withItem: item,
+			ignoreOtherEntitySettingCanAttack: CFG.ignorePvpSetting, damageCause: cause,
+			horizontalKbMultiplier: 0, verticalKbMultiplier: 0,
+		}
+		if (dir) {
+			opts.attackDir = dir
+		}
+		return api.attemptApplyDamage(opts)
+	}, false)
+
+// 撃てる相手の一覧。同じtickの中では使い回す
+const getTargets = () => {
+	if (targetCacheTick === tickCount && targetCache) {
+		return targetCache
+	}
+	targetCacheTick = tickCount
+	targetCache = []
+	for (const id of api.getPlayerIds()) {
+		if (!riders.has(id) && api.isAlive(id)) {
+			targetCache.push({ id, feet: api.getPosition(id), h: 1.8 })
+		}
+	}
+	for (const id of api.getMobIds()) {
+		const feet = safe(() => api.getPosition(id), null)
+		if (feet) {
+			targetCache.push({ id, feet, h: 1.6 })
+		}
+	}
+	return targetCache
+}
+// 線上で最も手前にいる相手を返す
+const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
+	let best = null
+	for (const t of getTargets()) {
+		if (t.id === shooterId || isAlly(shooterId, t.id)) {
+			continue
+		}
+		const d = hitLifeform(from, dir, best ? best.dist : maxDist, t.feet, t.h, radius)
+		if (d >= 0 && (!best || d < best.dist)) {
+			best = { dist: d, id: t.id, jet: null }
+		}
+	}
+	for (const jet of jets) {
+		if (jet === ownJet || jet.state === "wreck" || isAllyJet(shooterId, jet)) {
+			continue
+		}
+		const d = hitJet(from, dir, best ? best.dist : maxDist, jet, radius * 0.5)
+		if (d >= 0 && (!best || d < best.dist)) {
+			best = { dist: d, id: null, jet }
+		}
+	}
+	return best
+}
+
+// ============================================================================
+// 9. 武装
+// ============================================================================
+// 画面中央が指している地点。exact なら、壁や地面までの距離も測る
+const aimPoint = (m, range, radius, exact) => {
+	const { jet, pid } = m
+	const info = api.getPlayerFacingInfo(pid)
+	const dir = norm(info.dir, jet.forward)
+	// 返ってくる位置にカメラの上げ幅が入っていなければ足し、画面中央の線に弾を合わせる
+	const { lift } = viewOf(m)
+	const rel = sub(info.camPos, add(api.getPosition(pid), [0, EYE_HEIGHT, 0], 1))
+	const raised = rel[1] - dot(rel, dir) * dir[1] > (lift * (1 - dir[1] * dir[1])) / 2
+	const cam = raised ? info.camPos : add(info.camPos, [0, lift, 0], 1)
+	const start = add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir)))
+	const target = findTarget(start, dir, range, pid, jet, radius)
+	const wall = exact ? blockDistance(start, dir, target ? target.dist : range) : -1
+	return add(start, dir, wall >= 0 ? Math.max(wall, 2) : target ? Math.max(target.dist, 6) : range)
+}
+// 画面中央が指している地点へ、銃口から弾道を合わせる
+const aimFrom = (m, muzzle, { range, hitRadius, exact }) => norm(sub(aimPoint(m, range, hitRadius, exact), muzzle), m.jet.forward)
+
+const tickGun = (m, now) => {
+	if (now < m.gunUntil && now >= m.nextShotAt) {
+		m.nextShotAt = now + m.crew.gun.intervalMs - 5
+		fireGun(m, now)
+	}
+}
+const fireGun = (m, now) => {
+	const { jet, pid, crew } = m
+	const { gun, muzzles, gunMount } = crew
+	m.barrel = (m.barrel + 1) % muzzles.length
+	const muzzle = pointOn(jet, muzzles[m.barrel], gunMount)
+	const dir = jitter(aimFrom(m, muzzle, gun), gun.spread)
+	const target = findTarget(muzzle, dir, gun.range, pid, jet, gun.hitRadius)
+	const reach = target ? target.dist : gun.range
+	const wall = blockDistance(muzzle, dir, reach)
+	const end = wall >= 0 ? wall : reach
+
+	// 曳光弾はパーティクルで描き、メッシュの枠を使わない
+	particles({
+		pos1: muzzle, dir1: dir, life: [end / 170, end / 170], power: [170, 170],
+		size: gun.tracer, count: 2, colors: TRACER_COLORS, blend: 2,
+	})
+	sound(gun.sound, gun.volume, gun.rate + Math.random() * 0.15, muzzle, gun.hear)
+
+	const point = add(muzzle, dir, end)
+	if (wall >= 0) {
+		particles({
+			pos1: point, dir1: [-1, -1, -1], dir2: [1, 1, 1], life: [0.1, 0.3], power: [1, 3],
+			size: [0.1, 0.2], count: 4, colors: TRACER_COLORS, gravity: [0, -8, 0],
+		})
+		if (gun.dust) {
+			particles({
+				texture: "pixel_puff_6", pos1: point, dir1: [-0.6, 0.6, -0.6], dir2: [0.6, 1.8, 0.6], life: [0.4, 1],
+				power: [1.5, 4], size: [0.5, 1.1], count: 4, colors: DUST_COLORS, gravity: [0, -3, 0],
+			})
+		}
+	} else if (target) {
+		const ok = target.jet
+			? damageJet(target.jet, gun.damage * bulletMult(gun, target.jet), pid, now)
+			: hurt(pid, target.id, gun.damage, "Minigun", "Gun", dir)
+		if (ok) {
+			api.sendHitmarker(pid, false)
+			api.playSound(pid, "successfulBowHit", 0.5, 1.4)
+			particles({
+				texture: "critical_hit", pos1: point, dir1: [-1, -1, -1], dir2: [1, 1, 1], life: [0.15, 0.35],
+				power: [2, 4], size: [0.15, 0.3], count: 5, colors: FLARE_COLORS,
+			})
+		}
+	}
+}
+// 戦車に撃った弾の倍率。対戦車用でない銃弾は、装甲でほとんど防がれる
+const bulletMult = (gun, jet) => (jet.type.ground && gun.tankMult) || jet.type.bulletMult || 1
+
+// 機体から弾を切り離す。同時数の上限なら null
+const launch = (m, weapon, pos, vel, now) => {
+	const { pid, jet } = m
+	let id = null
+	if (weapon.size) {
+		const [width, height, depth] = weapon.size
+		const flying = [...projectiles].filter((shot) => shot.id !== null).length
+		id = flying < CFG.maxProjectiles ? createBox({ width, height, depth, ...shade(weapon.color) }) : null
+		if (id === null) {
+			say(pid, "同時に飛ばせるミサイルと爆弾の上限に達しています", "#ff8f8f")
+			return null
+		}
+	}
+	const shot = { id, weapon, owner: pid, jet, pos, vel, until: now + weapon.lifeMs }
+	projectiles.add(shot)
+	placeShot(shot)
+	return shot
+}
+const placeShot = (shot) => {
+	if (shot.id !== null) {
+		const dir = norm(shot.vel, [0, -1, 0])
+		placeBox(shot.id, shot.pos, shot.weapon.size[1], [-Math.asin(clamp(dir[1], -1, 1)), Math.atan2(dir[0], dir[2]), Math.PI / 4])
+	}
+}
+const removeShot = (shot) => {
+	projectiles.delete(shot)
+	deleteEntity(shot.id, false)
+}
+const secondsLeft = (readyAt, now) => ((readyAt - now) / 1000).toFixed(1) + "秒"
+
+const fireMissile = (m, now) => {
+	const { jet, pid } = m
+	const { missile, missileAt } = jet.type
+	if (now < jet.missileReadyAt) {
+		say(pid, `${missile.label}再装填中 残り ${secondsLeft(jet.missileReadyAt, now)}`, "#ffcf6b")
+		return
+	}
+	jet.missileSide = -jet.missileSide
+	const muzzle = pointOn(jet, [missileAt[0] * jet.missileSide, missileAt[1], missileAt[2]])
+	const speed = Math.max(jet.speed, 10) + 15
+	const aim = aimFrom(m, muzzle, { range: CFG.gunRange, hitRadius: CFG.gunHitRadius, exact: !missile.size })
+	const shot = launch(m, missile, muzzle, aim.map((v) => v * speed), now)
+	if (shot) {
+		jet.missileReadyAt = now + missile.cooldownMs
+		sound("cannonFire2", 0.7, 1.4, shot.pos, 100)
+		api.shakePlayerCamera(pid, 0.2, 200)
+	}
+}
+
+// 主砲。落ちる分だけ少し上へ向けて撃つので、画面中央が指す所に当たる
+const fireCannon = (m, held, now) => {
+	const { jet, pid } = m
+	const { shell } = WEAPONS
+	if (now < jet.cannonReadyAt) {
+		if (!held) {
+			say(pid, `主砲を装填中 残り ${secondsLeft(jet.cannonReadyAt, now)}`, "#ffcf6b")
+		}
+		return
+	}
+	const muzzle = pointOn(jet, [0, 0, 5.7], "gun")
+	const target = aimPoint(m, CFG.tank.cannonRange, 1, true)
+	const gunMat = jet.mounts.gun.mat
+	const barrel = [gunMat[2], gunMat[5], gunMat[8]]
+	const wanted = norm(sub(target, muzzle), barrel)
+	// 砲塔の旋回が視線に追いついていなければ、砲身の向きへそのまま飛ぶ
+	const dir = dot(wanted, barrel) > 0.96 ? wanted : barrel
+	const flightTime = len(sub(target, muzzle)) / CFG.tank.cannonSpeed
+	const vel = dir.map((v) => v * CFG.tank.cannonSpeed)
+	vel[1] += (CFG.tank.cannonGravity * flightTime) / 2
+	const shot = launch(m, shell, muzzle, vel, now)
+	if (!shot) {
+		return
+	}
+	jet.cannonReadyAt = now + shell.cooldownMs
+	jet.recoil = 0.9
+	sound("cannonFire1", 1, 0.5, muzzle, 160)
+	sound("cannonFire3", 0.9, 0.6, muzzle, 160)
+	for (const rider of crewOf(jet)) {
+		safe(() => api.shakePlayerCamera(rider.pid, 0.8, 450))
+	}
+	const [lo, hi] = box(muzzle, 0.2)
+	particles({ pos1: lo, pos2: hi, dir1: jitter(dir, 0.35), dir2: jitter(dir, 0.35), life: [0.08, 0.22], power: [6, 26], size: [0.5, 1.2], count: 26, colors: FIRE_COLORS })
+	particles({
+		texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: add(dir, [-0.5, -0.2, -0.5], 1), dir2: add(dir, [0.5, 0.6, 0.5], 1), life: [0.6, 1.5],
+		power: [2, 8], size: [0.7, 1.6], count: 18, colors: SMOKE_COLORS,
+	})
+}
+
+// 爆弾は機体の速度を引き継いで放物線で落ちる。待ち時間の間は何もしないので、長押しで連続投下になる
+const dropBomb = (m, held, now) => {
+	const { jet, pid } = m
+	const { bomb, bombAt } = jet.type
+	const empty = `${bomb.label}を使い切りました。地面の近くでしゃがんで停止すると補給できます`
+	if (jet.bombs <= 0) {
+		if (!held) {
+			say(pid, empty, "#ffcf6b")
+		}
+		return
+	}
+	if (now < jet.bombReadyAt) {
+		return
+	}
+	jet.bombReadyAt = now + bomb.cooldownMs
+	const shot = launch(m, bomb, pointOn(jet, bombAt), jet.order.slice(), now)
+	if (shot) {
+		jet.bombs--
+		jet.rearmAt = now + CFG.bombRearmMs
+		sound("carDoorOpen", 0.6, 0.8, shot.pos, 50)
+		if (jet.bombs === 0) {
+			say(pid, empty, "#ffcf6b")
+		}
+	}
+}
+// 地面の近くで停止している間だけ、1発ずつ積み直す
+const rearmBombs = (jet, now) => {
+	const { bomb } = jet.type
+	if (!bomb || jet.bombs >= bomb.load || now < jet.rearmAt) {
+		return
+	}
+	jet.rearmAt = now + CFG.bombRearmMs
+	if (jet.speed < 1 && blockDistance(jet.center, [0, -1, 0], 4) >= 0) {
+		jet.bombs++
+		safe(() => api.playSound(jet.pilot, "carDoorClose", 0.5, 0.8))
+	}
+}
+// dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
+const fallMove = (vel, gravity, dt) => [vel[0] * dt, vel[1] * dt - (gravity * dt * dt) / 2, vel[2] * dt]
+const drawBombSight = (jet) => {
+	const { bomb, bombAt } = jet.type
+	let pos = pointOn(jet, bombAt)
+	const vel = jet.order.slice()
+	for (let t = 0; t < 6; t += 0.15) {
+		const move = fallMove(vel, bomb.gravity, 0.15)
+		const dir = norm(move, [0, -1, 0])
+		const hit = blockDistance(pos, dir, len(move))
+		if (hit >= 0) {
+			const point = add(add(pos, dir, hit), [0, 1, 0], 0.4)
+			const radius = bomb.scatter ? CFG.attacker.clusterSpread * 0.6 : bomb.radius * 0.35
+			for (let i = 0; i < 8; i++) {
+				const spot = add(point, [Math.cos((i * Math.PI) / 4), 0, Math.sin((i * Math.PI) / 4)], radius)
+				particles({
+					texture: "glint", pos1: spot, dir1: [0, 1, 0], life: [0.2, 0.25], power: [0, 0], size: [0.7, 0.7],
+					count: 1, colors: SIGHT_COLORS,
+				})
+			}
+			return
+		}
+		pos = add(pos, move, 1)
+		vel[1] -= bomb.gravity * 0.15
+	}
+}
+
+const tickShot = (shot, now, dt) => {
+	const { weapon } = shot
+	let move
+	if (weapon.gravity) {
+		move = fallMove(shot.vel, weapon.gravity, dt)
+		shot.vel[1] -= weapon.gravity * dt
+	} else {
+		const speed = len(shot.vel)
+		shot.vel = shot.vel.map((v) => (v * (speed + (weapon.topSpeed - speed) * 0.15)) / speed)
+		move = shot.vel.map((v) => v * dt)
+	}
+	const step = len(move)
+	const dir = norm(move, [0, -1, 0])
+	const target = findTarget(shot.pos, dir, step, shot.owner, shot.jet, 0.8)
+	const wall = blockDistance(shot.pos, dir, target ? target.dist : step)
+	if (target || wall >= 0 || now >= shot.until) {
+		const dist = wall >= 0 ? Math.max(0, wall - 0.2) : target ? target.dist : 0
+		const point = add(shot.pos, dir, dist)
+		removeShot(shot)
+		explode(point, add(point, dir, 0.4), shot, weapon, now)
+		if (weapon.scatter) {
+			scatterBomblets(point, shot, now)
+		}
+		return
+	}
+	const prev = shot.pos
+	shot.pos = add(shot.pos, move, 1)
+	placeShot(shot)
+	if (shot.id === null) {
+		// メッシュの代わりに、次のtickまでの道のりを飛ぶ光の粒で見せる
+		particles({ pos1: prev, dir1: dir, life: [dt, dt * 1.3], power: [step / dt, step / dt], size: weapon.glowing ? [0.35, 0.5] : [0.25, 0.35], count: 4, colors: TRACER_COLORS, blend: 2 })
+	}
+	if (weapon.gravity) {
+		return
+	}
+	for (const s of [0.25, 0.75]) {
+		const [lo, hi] = box(add(prev, dir, step * s - 0.8), 0.12)
+		particles({
+			texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-0.3, -0.3, -0.3], dir2: [0.3, 0.3, 0.3],
+			life: [0.5, 1.1], power: [0.2, 0.8], size: [0.35, 0.7], count: 3, colors: SMOKE_COLORS,
+		})
+	}
+}
+
+// クラスター爆弾。着弾点のまわりに、少しずつ時間をずらして小さな爆発を起こす
+const scatterBomblets = (point, shot, now) => {
+	const { clusterCount, clusterSpread } = CFG.attacker
+	for (let i = 0; i < clusterCount; i++) {
+		const angle = i * 2.4 + Math.random() * 0.6 // 向きが偏らないように回しながら広げる
+		const r = clusterSpread * Math.sqrt((i + 0.6) / clusterCount)
+		bursts.push({ at: now + 120 + i * 110, point: add(point, [Math.cos(angle) * r, 5, Math.sin(angle) * r], 1), shot })
+	}
+}
+const tickBursts = (now) => {
+	for (let i = bursts.length - 1; i >= 0; i--) {
+		const { at, point, shot } = bursts[i]
+		if (now < at) {
+			continue
+		}
+		bursts.splice(i, 1)
+		safe(() => {
+			const drop = api.getBlockSolidity(point.map(Math.floor)) ? 0 : blockDistance(point, [0, -1, 0], 14)
+			const ground = add(point, [0, -1, 0], drop < 0 ? 5 : Math.max(0, drop - 0.2))
+			explode(ground, add(ground, [0, -1, 0], 0.4), shot, shot.weapon.scatter, now)
+		})
+	}
+}
+
+const explode = (point, blockCenter, shot, weapon, now) => {
+	const { damage, radius, knockback, blast, breakBlocks, breakRadius, tankMult } = weapon
+	explosionEffect(point, blast)
+	let hits = 0
+	const open = sub(point, sub(blockCenter, point)) // 当たった面から少し手前。ここから見通せない人は、物陰にいるとみなす
+	for (const t of getTargets().slice()) {
+		if (t.id === shot.owner) {
+			continue
+		}
+		const away = sub(add(t.feet, [0, 1, 0], t.h / 2), point)
+		const dist = len(away)
+		if (dist > radius) {
+			continue
+		}
+		const power = (1 - (dist / radius) * 0.8) * (isCovered(open, t) ? CFG.coverDamageMult : 1)
+		const push = norm(away, [0, 1, 0])
+		if (hurt(shot.owner, t.id, damage * power, "RPG", "Explosion", push)) {
+			hits++
+			const k = knockback * power
+			safe(() => api.applyImpulse(t.id, push[0] * k, Math.max(push[1], 0.45) * k, push[2] * k))
+		}
+	}
+	for (const jet of [...jets]) {
+		const dist = blastDistance(point, jet)
+		if (jet !== shot.jet && dist <= radius) {
+			const mult = (jet.type.ground && tankMult) || 1
+			if (damageJet(jet, damage * mult * (1 - (dist / radius) * 0.8), shot.owner, now)) {
+				hits++
+			}
+		}
+	}
+	if (hits > 0) {
+		safe(() => {
+			if (api.playerIsInGame(shot.owner)) {
+				api.sendHitmarker(shot.owner, true)
+				api.playSound(shot.owner, "successfulBowHit", 0.8, 0.8)
+			}
+		})
+	}
+	// 戦場では、ブロックの破壊とあとの修復を modern_warfare.js に任せる
+	const warHandles = typeof globalThis.blastWarBlocks === "function" && safe(() => globalThis.blastWarBlocks(blockCenter, breakRadius || 0), false)
+	if (breakBlocks && !warHandles) {
+		clearBlocks(blockCenter, breakRadius)
+	}
+}
+// 足元・胸・頭のどこも見通せなければ、爆風をさえぎる物の裏にいる
+const isCovered = (from, { feet, h }) => {
+	if (api.getBlockSolidity(from.map(Math.floor))) {
+		return false
+	}
+	return [0.2, 0.55, 0.95].every((part) => {
+		const to = sub(add(feet, [0, 1, 0], h * part), from)
+		const dist = len(to)
+		return dist > 0.5 && blockDistance(from, norm(to, [0, 1, 0]), dist) >= 0
+	})
+}
+const clearBlocks = (c, r) => {
+	const o = c.map(Math.floor)
+	const reach = Math.floor(r)
+	for (let x = -reach; x <= reach; x++) {
+		for (let y = -reach; y <= reach; y++) {
+			for (let z = -reach; z <= reach; z++) {
+				if (x * x + y * y + z * z > r * r + 0.5) {
+					continue
+				}
+				const name = api.getBlock(o[0] + x, o[1] + y, o[2] + z)
+				if (name !== "Air" && !CFG.protectedWords.some((w) => name.includes(w))) {
+					api.setBlock(o[0] + x, o[1] + y, o[2] + z, "Air")
+				}
+			}
+		}
+	}
+}
+
+// フレアとスモーク。少しの間、受けるダメージを減らす
+const useFlare = (m, now) => {
+	const { jet, pid } = m
+	const { flare, ground } = jet.type
+	if (now < jet.flareReadyAt) {
+		say(pid, `${flare.label}準備中 残り ${secondsLeft(jet.flareReadyAt, now)}`, "#ffcf6b")
+		return
+	}
+	jet.flareUntil = now + flare.durationMs
+	jet.flareReadyAt = now + flare.cooldownMs
+	if (!ground) {
+		sound("firecracker3", 0.7, 1.3, jet.center, 70)
+		return
+	}
+	sound("firecracker2", 0.8, 0.7, jet.center, 70)
+	sound("cannonFire2", 0.4, 1.8, jet.center, 60)
+	smokeRing(jet, 40)
+}
+const smokeRing = (jet, count) => {
+	const core = coreOf(jet)
+	particles({
+		texture: "pixel_puff_6", pos1: add(core, [-3.5, -0.8, -3.5], 1), pos2: add(core, [3.5, 1.4, 3.5], 1), dir1: [-1, 0, -1], dir2: [1, 0.5, 1],
+		life: [1.6, 2.8], power: [0.4, 1.6], size: [1.8, 3.4], count, colors: WHITE_SMOKE_COLORS,
+	})
+}
+
+const setNozzleGlow = (jet, mode) => {
+	const { glow } = jet.type
+	const p = glow && jet.parts[glow.part]
+	if (p) {
+		api.updateMeshEntity(p.id, "Box", partOpts(jet, glow.part, glow.colors[mode]))
+	}
+}
+const setMode = (jet, mode, now) => {
+	const pid = jet.pilot
+	jet.mode = mode
+	jet.graceUntil = now + 800
+	setNozzleGlow(jet, mode)
+	const m = jet.type.modes[mode]
+	if (jet.audio !== null) {
+		api.updateAudioEntity(jet.audio, { volume: m.engineVol, rate: m.engineRate })
+	}
+	if (mode === 2) {
+		api.setClientOption(pid, "cameraTint", [1, 0.45, 0.1, 0.08])
+		api.shakePlayerCamera(pid, 0.5, 600)
+		sound("cannonFire3", 0.6, 0.6, jet.center, 100)
+	} else {
+		restoreOptions(pid, jet.crew[0].backup.opts, ["cameraTint"])
+		api.playSound(pid, "carDoorClose", 0.4, 1.5)
+	}
+}
+// 乗客を待っていた機体を離陸させる
+const takeOff = (jet, now) => {
+	Object.assign(jet, { hold: false, liftOffAt: now, takeoffUntil: now + 1300, graceUntil: now + 2000 })
+	setMode(jet, 1, now)
+	jet.graceUntil = now + 2000
+	refreshInteraction(jet)
+	crewOf(jet).forEach((m) => say(m.pid, `離陸します（搭乗 ${crewOf(jet).length}/${jet.crew.length}）`))
+}
+
+// ジャンプキー : 加速の入り切り。戦車では、見ている方向への自動前進の入り切り
+const onJump = (m, now) => {
+	const { jet } = m
+	if (m.index > 0 || now - jet.boostAt <= 300) {
+		return
+	}
+	jet.boostAt = now
+	if (jet.type.ground) {
+		m.auto = !m.auto
+		say(m.pid, m.auto ? "自動前進を始めます。見ている方向へ曲がります。もう一度ジャンプキーで止まります" : "自動前進を止めました")
+	} else if (jet.hold) {
+		takeOff(jet, now)
+	} else {
+		setMode(jet, jet.mode === 1 ? 2 : 1, now)
+	}
+}
+
+// 右クリックで使う操縦アイテム。held は押しっぱなしの2回目以降
+const TOOL_ACTIONS = {
+	gun: (m, held, now) => (m.gunUntil = now + 200),
+	bomb: dropBomb,
+	cannon: fireCannon,
+	throttle(m, held, now) {
+		if (!held) {
+			const { jet } = m
+			if (jet.hold) {
+				takeOff(jet, now)
+			} else {
+				setMode(jet, (jet.mode + 1) % jet.type.modes.length, now)
+			}
+		}
+	},
+	missile: (m, held, now) => !held && fireMissile(m, now),
+	flare: (m, held, now) => !held && useFlare(m, now),
+	leave: (m, held, now) => !held && leaveJet(m.pid, now),
+	view: (m, held, now) => !held && switchView(m, now),
+}
+// 操縦アイテムのスロットなら true。ほかのスロットの持ち物は、ふだんどおりに使える
+const handleTool = (m, now) => {
+	const slot = api.getSelectedInventorySlotI(m.pid)
+	const tool = m.crew.tools[slot]
+	if (!tool) {
+		return false
+	}
+	const last = altInput.get(m.pid)
+	const held = !!last && last.slot === slot && now - last.at < HOLD_GAP_MS
+	altInput.set(m.pid, { at: now, slot })
+	TOOL_ACTIONS[tool.act](m, held, now)
+	return true
+}
+
+const switchView = (m, now) => {
+	// 選んだときと右クリックの両方で呼ばれるので、続けて2回進まないようにする
+	if (now - m.viewAt < 200) {
+		return
+	}
+	m.viewAt = now
+	setView(m, (m.view + 1) % m.crew.views.length)
+	safe(() => api.playSound(m.pid, "carDoorClose", 0.3, 2))
+	updateHud(m, now)
+}
+// 視点のスロットは選ぶだけで働き、すぐに直前の武器へ戻す
+const onSelectSlot = (m, slot, now) => {
+	const tool = m.crew.tools[slot]
+	if (!tool || tool.act !== "view") {
+		m.weaponSlot = slot
+		return
+	}
+	switchView(m, now)
+	api.setSelectedInventorySlotI(m.pid, m.weaponSlot)
+}
+
+// ============================================================================
+// 10. 飛行
+// ============================================================================
+const updateAttitude = (jet) => {
+	const f = jet.forward
+	if (Math.hypot(f[0], f[2]) > 0.05) {
+		jet.yaw = Math.atan2(f[0], f[2])
+	}
+	jet.mat = eulerToMat(-Math.asin(clamp(f[1], -1, 1)), jet.yaw, jet.roll)
+}
+
+// 離陸中の「上昇させたはずの高さ」と「実際に見えている高さ」の差から、通信の往復の遅れを測る
+const measureDelay = (jet, y, order, dt) => {
+	const lift = jet.lift
+	if (lift.sent === 0) {
+		lift.y = y
+	}
+	const risen = y - lift.y
+	if (risen > 0.2 && order > 0) {
+		lift.count++
+		lift.total += (lift.sent - risen) / order
+		jet.delayMs = clamp((lift.total / lift.count) * 1000, 0, 400)
+	}
+	lift.sent += order * dt
+}
+
+// 機体を描く位置を決める。
+// サーバーが知っている操縦者の位置は通信の遅れの分だけ古く、そのまま描くと機体が画面の中で
+// 前後左右に泳ぐ。まだ位置に表れていない速度指令は手元に残っているので、それを足して
+// 「機体が画面に映る瞬間の、本人の位置」に合わせる。
+const trackPosition = (jet, seen, want, now, dt) => {
+	const moved = sub(seen, jet.lastSeen).map((v) => v / dt)
+	jet.lastSeen = seen
+	if (now < jet.takeoffUntil && !CFG.leadMs) {
+		measureDelay(jet, seen[1], want[1], dt)
+	}
+
+	// いまの位置に表れている指令（expected）と、まだ表れていない指令の合計（pending）
+	const pending = [0, 0, 0]
+	let rest = jet.delayMs / 1000
+	let expected = want
+	for (const order of jet.orders) {
+		const used = Math.min(rest, order.dt)
+		for (let k = 0; k < 3; k++) {
+			pending[k] += order.vel[k] * used
+		}
+		expected = order.vel
+		rest -= used
+		if (rest <= 0) {
+			break
+		}
+	}
+	jet.order = want
+	jet.orders.unshift({ vel: want, dt })
+	jet.orders.length = Math.min(jet.orders.length, 12)
+
+	jet.vel = add(jet.vel, sub(moved, jet.vel), 0.3)
+	const speed = len(expected)
+	jet.flow += ((speed > 2 ? clamp(dot(moved, expected) / (speed * speed), 0, 2) : 1) - jet.flow) * 0.25
+	// 壁などで止められている間は、指令どおりに進んでいないので先読みを弱める
+	const flow = clamp(jet.flow * 2, 0, 1)
+
+	// 受信する位置は細かく揺れるので、指令どおりに進めた位置へなだらかに寄せる
+	const guess = add(jet.neck, expected, dt * flow)
+	const error = sub(seen, guess)
+	jet.neck = len(error) > 10 ? seen : add(guess, error, 0.3)
+	seatPilot(jet)
+	jet.lead = add(pending, want, CFG.renderDelayMs / 1000).map((v) => v * flow)
+	jet.ahead = pending.map((v) => v * flow) // 送った指令がすべて届いたときの、いまの位置からのずれ
+	return { moved, expected }
+}
+
+// --- 乗客と戦車の乗員 ---
+// 操縦士以外は、毎tickの速度の指令だけで座席へ運ぶ。サーバーが知っている位置は通信の遅れの分だけ古いので、
+// まだ表れていない指令を足して「指令がすべて届いたときの位置」を見積もり、座席の位置との差を埋める
+const newLink = () => ({ delayMs: 150, orders: [], sent: [0, 0, 0], log: [], errors: new Array(LINK_STEPS).fill(0) })
+const LINK_STEPS = 9 // 遅れの候補の数。1つ増えるごとに1tick分長い
+const LINK_WINDOW = 10
+// 実際に動いた量と、少し前に送った指令の合計を見比べ、いちばん合う遅れを探す
+const measureLink = (link, feet) => {
+	link.log.unshift({ feet, sent: link.sent })
+	link.log.length = Math.min(link.log.length, LINK_STEPS + LINK_WINDOW)
+	const { log, errors } = link
+	if (log.length < LINK_STEPS + LINK_WINDOW) {
+		return
+	}
+	const moved = sub(log[0].feet, log[LINK_WINDOW].feet)
+	let best = 0
+	for (let i = 0; i < LINK_STEPS; i++) {
+		const miss = sub(moved, sub(log[i].sent, log[i + LINK_WINDOW].sent))
+		errors[i] = errors[i] * 0.95 + dot(miss, miss)
+		best = errors[i] < errors[best] ? i : best
+	}
+	// 止まっている間は差が出ないので、はっきり分かるときだけ更新する
+	if (Math.max(...errors) > 1) {
+		link.delayMs += (best * 50 - link.delayMs) * 0.2
+	}
+}
+const followSeat = (m, target, vel, dt) => {
+	const { pid, link } = m
+	const feet = api.getPosition(pid)
+	measureLink(link, feet)
+	const ahead = feet.slice()
+	let rest = link.delayMs / 1000
+	for (const order of link.orders) {
+		const used = Math.min(rest, order.dt)
+		for (let k = 0; k < 3; k++) {
+			ahead[k] += order.vel[k] * used
+		}
+		rest -= used
+		if (rest <= 0) {
+			break
+		}
+	}
+	let miss = sub(target, ahead)
+	if (len(miss) > 7) {
+		// 壁に引っかかるなどして大きく離れたら、座席へ戻す
+		api.setPosition(pid, target[0], target[1], target[2])
+		Object.assign(link, { orders: [], log: [] })
+		miss = [0, 0, 0]
+	}
+	const want = add(vel, miss, 5)
+	api.setVelocity(pid, want[0], want[1], want[2])
+	link.orders.unshift({ vel: want, dt })
+	link.orders.length = Math.min(link.orders.length, 12)
+	link.sent = add(link.sent, want, dt)
+}
+const seatFeet = (m, origin) => add(seatNeck(m, origin), [0, -NECK_HEIGHT, 0], 1)
+// 退出したり倒れたりした乗員を外す
+const dropLostRiders = (jet, now) => {
+	for (const m of crewOf(jet)) {
+		if (!api.playerIsInGame(m.pid) || !api.isAlive(m.pid)) {
+			releaseRider(m, "none", now)
+			refreshInteraction(jet)
+		}
+	}
+}
+
+const tickFlight = (jet, now, dt) => {
+	const pid = jet.pilot
+	if (!pid || !api.playerIsInGame(pid) || !api.isAlive(pid)) {
+		evacuate(jet, isAirborne(jet), now)
+		removeJet(jet)
+		return
+	}
+	const m = jet.crew[0]
+	if (jet.hold) {
+		Object.assign(jet, { liftOffAt: now + 100, takeoffUntil: now + 1100, graceUntil: now + 2000 })
+	}
+	const view = jet.hold ? jet.forward : norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+
+	// 視線方向へ機首を寄せ、曲がる側へ機体を傾ける
+	const oldYaw = jet.yaw
+	const mixed = add(jet.forward, sub(view, jet.forward), CFG.turnRate)
+	jet.forward = len(mixed) < 0.1 ? view : norm(mixed, view)
+	updateAttitude(jet)
+	const turn = (nearAngle(jet.yaw - oldYaw, 0) / dt) * Math.hypot(jet.forward[0], jet.forward[2])
+	jet.roll += (clamp(-turn * 0.5, -MAX_ROLL, MAX_ROLL) - jet.roll) * 0.3
+	updateAttitude(jet)
+
+	jet.braking = api.isPlayerCrouching(pid)
+	const targetSpeed = jet.braking ? 0 : jet.type.modes[jet.mode].speed
+	jet.speed += (targetSpeed - jet.speed) * (jet.braking ? CFG.brake : CFG.accel)
+
+	const feet = api.getPosition(pid)
+	const seen = [feet[0], feet[1] + NECK_HEIGHT, feet[2]]
+	const want = jet.forward.map((v) => v * jet.speed)
+	if (now < jet.liftOffAt) {
+		jet.speed = 0
+		want.fill(0)
+	} else if (now < jet.takeoffUntil) {
+		want[1] = Math.max(want[1], TAKEOFF_SPEED)
+	}
+	if (seen[1] > CFG.maxAltitude) {
+		want[1] = Math.min(want[1], 0)
+	}
+	api.setVelocity(pid, want[0], want[1], want[2])
+
+	const { moved, expected } = trackPosition(jet, seen, want, now, dt)
+	placeJet(jet)
+	const passengers = crewOf(jet).slice(1)
+	if (passengers.length > 0) {
+		const origin = add(jet.center, jet.ahead, 1)
+		const vel = want.map((v) => v * clamp(jet.flow * 2, 0, 1))
+		passengers.forEach((other) => followSeat(other, seatFeet(other, origin), vel, dt))
+	}
+
+	checkCrash(jet, moved, expected, seen, now)
+	if (jet.state !== "active") {
+		return
+	}
+	if (m.crew.gun) {
+		tickGun(m, now)
+	}
+	flightEffects(jet, now)
+	rearmBombs(jet, now)
+	const tool = tickCount % 4 === 0 && CFG.bombSight && jet.type.bomb ? m.crew.tools[api.getSelectedInventorySlotI(pid)] : null
+	if (tool && tool.act === "bomb") {
+		drawBombSight(jet)
+	}
+	if (tickCount % 5 === 0) {
+		crewOf(jet).forEach((other) => updateHud(other, now))
+	}
+	if (tickCount % 10 === 0 && passengers.length > 0) {
+		passengers.filter((other) => !api.playerIsInGame(other.pid) || !api.isAlive(other.pid)).forEach((other) => {
+			releaseRider(other, "none", now)
+			refreshInteraction(jet)
+		})
+	}
+}
+
+// 進みたい方向に進めず、かつ目の前に固体ブロックがあるときだけ衝突とみなす（回線の遅れと区別する）
+const checkCrash = (jet, moved, expected, seen, now) => {
+	const speed = len(expected)
+	const progress = dot(moved, expected) / (speed * speed || 1)
+	if (speed < jet.type.modes[0].speed + 5 || now < jet.graceUntil || progress > 0.35) {
+		jet.blockedTicks = 0
+		return
+	}
+	jet.blockedTicks++
+	if (jet.blockedTicks < 4) {
+		return
+	}
+	const dir = norm(expected, jet.forward)
+	const near = [-1.47, -0.57, 0.13].some((h) => blockDistance([seen[0], seen[1] + h, seen[2]], dir, 2.2) >= 0)
+	if (!near) {
+		return
+	}
+	jet.blockedTicks = 0
+	jet.speed = 0
+	setMode(jet, 0, now)
+	jet.graceUntil = now + 1500
+	say(jet.pilot, "衝突しました。向きを変えてジャンプキーで再加速できます", "#ffcf6b")
+	sound("carCrash", 0.9, 0.9, jet.center, 80)
+	api.shakePlayerCamera(jet.pilot, 0.8, 500)
+	damageJet(jet, speed * CFG.crashDamagePerSpeed, null, now)
+	jet.invulnUntil = now + 500
+}
+
+const flightEffects = (jet, now) => {
+	const { exhausts, wingtips, props, tailAt } = jet.type
+	const back = jet.forward.map((v) => -v)
+	const at = (local) => pointOn(jet, local)
+	const tail = at(tailAt)
+	// 加算合成だと昼の空で白く飛ぶので、炎は通常の合成で描く。
+	// 噴射の速さに幅を持たせ、1tickで進むぶんの隙間を埋めて炎をつなげる
+	if (jet.mode === 2) {
+		for (const spot of exhausts) {
+			const [lo, hi] = box(at(spot), 0.1)
+			particles({
+				pos1: lo, pos2: hi, dir1: jitter(back, 0.05), dir2: jitter(back, 0.05), life: [0.08, 0.18],
+				power: [2, 36], size: [0.22, 0.5], count: 8, colors: FIRE_COLORS,
+			})
+			particles({
+				pos1: at(spot), dir1: back, life: [0.05, 0.09], power: [2, 24], size: [0.14, 0.26], count: 5,
+				colors: BURNER_CORE_COLORS,
+			})
+		}
+		if (tickCount % 20 === 0) {
+			api.shakePlayerCamera(jet.pilot, 0.08, 900)
+		}
+	} else if (jet.mode === 1 && tickCount % 3 === 0) {
+		for (const spot of exhausts) {
+			particles({
+				pos1: at(spot), dir1: back, life: [0.06, 0.14], power: [4, 8], size: [0.14, 0.26], count: 3,
+				colors: FIRE_COLORS,
+			})
+		}
+	}
+	// プロペラ。エンジンの前に、回転する羽根の残像を描く
+	if (props && tickCount % 2 === 0) {
+		const angle = tickCount * 1.3
+		const across = [Math.cos(angle), Math.sin(angle), 0]
+		const dir = matVec(jet.mat, across)
+		for (const spot of props) {
+			const hub = at(spot)
+			particles({ pos1: add(hub, dir, -0.95), pos2: add(hub, dir, 0.95), dir1: jet.order, life: [0.06, 0.1], power: [1, 1], size: [0.16, 0.24], count: 8, colors: PROP_COLORS })
+		}
+	}
+	// 速く飛びながら大きく機体を傾けたときだけ、翼の両端から白い筋を引く
+	if (jet.mode > 0 && Math.abs(jet.roll) > 0.55 && tickCount % 2 === 0) {
+		for (const spot of wingtips) {
+			particles({
+				texture: "pixel_puff_6", pos1: at(spot), dir1: back, life: [0.5, 0.9], power: [0, 0.3], size: [0.15, 0.3],
+				count: 2, colors: VAPOR_COLORS,
+			})
+		}
+	}
+	if (now < jet.flareUntil && tickCount % 2 === 0) {
+		for (const side of [-1, 1]) {
+			const out = matVec(jet.mat, [side * 0.8, -0.3, -1])
+			particles({
+				texture: "glint", pos1: tail, dir1: jitter(out, 0.25), dir2: jitter(out, 0.25), life: [0.7, 1.4],
+				power: [8, 14], size: [0.4, 0.8], count: 4, colors: FLARE_COLORS, gravity: [0, -9, 0], blend: 2,
+			})
+		}
+	}
+	if (jet.hp < jet.type.hp * 0.35 && tickCount % 3 === 0) {
+		particles({
+			texture: "pixel_puff_6", pos1: tail, dir1: [-0.3, 0.2, -0.3], dir2: [0.3, 0.8, 0.3], life: [0.6, 1.2],
+			power: [0.5, 1.5], size: [0.5, 1], count: 3, colors: DARK_SMOKE_COLORS,
+		})
+	}
+}
+
+// ============================================================================
+// 11. 戦車の走行
+// ============================================================================
+// 戦車の位置はサーバーが計算し、地面のブロックに沿って動かす。乗員は座席へ運ばれるだけなので、
+// 操縦手の通信が遅れても、車体が地面に埋まったり壁を抜けたりしない
+const startDriving = (jet, now) => {
+	Object.assign(jet, {
+		state: "active", order: [0, 0, 0], braking: false, boostAt: 0, invulnUntil: 0,
+		cannonReadyAt: now + 800, flareReadyAt: Math.max(now, jet.flareReadyAt || 0), flareUntil: jet.flareUntil || 0,
+	})
+	startEngine(jet, "carDriveLoop", 0.35, 0.6)
+}
+const DROP_SCAN = 14 // これより深い穴は、底が見つかるまで少しずつ落ちる
+const solidAt = (x, y, z) => api.getBlockSolidity(x, y, z)
+// 履帯の1点の足場。top は今の足場の高さ。1段なら上り、2段以上の壁なら null
+const footing = (x, z, top, tall) => {
+	const bx = Math.floor(x)
+	const bz = Math.floor(z)
+	if (solidAt(bx, top + 1, bz) || solidAt(bx, top + 2, bz) || (tall && solidAt(bx, top + 3, bz))) {
+		return null
+	}
+	if (solidAt(bx, top, bz)) {
+		return top + 1
+	}
+	for (let y = top - 1; y >= top - DROP_SCAN; y--) {
+		if (solidAt(bx, y, bz)) {
+			return y + 1
+		}
+	}
+	return top - DROP_SCAN
+}
+const trackPoint = ([side, front], x, z, yaw) => {
+	const c = Math.cos(yaw)
+	const s = Math.sin(yaw)
+	return [x + c * side + s * front, z - s * side + c * front]
+}
+// その位置に置いたときの、各点の足場。進めなければ null
+const probeTracks = (x, z, yaw, tops, from) => {
+	const out = []
+	for (let i = 0; i < TRACK_POINTS.length; i++) {
+		const tall = Math.abs(TRACK_POINTS[i][1]) < 2 // 乗員の頭が通る所は、上まで空いているか見る
+		const [px, pz] = trackPoint(TRACK_POINTS[i], x, z, yaw)
+		let top = footing(px, pz, tops[i], tall)
+		if (top === null && from) {
+			// もともと埋まっている点は無視して、壁際から動けなくなるのを防ぐ
+			const [ox, oz] = trackPoint(TRACK_POINTS[i], from.x, from.z, from.yaw)
+			top = footing(ox, oz, tops[i], tall) === null ? tops[i] : null
+		}
+		if (top === null) {
+			return null
+		}
+		out.push(top)
+	}
+	return out
+}
+// 行く手をふさぐ土のうや木箱を踏みつぶす。何をつぶせるかは戦場のコードが決める（単体で使うときは、つぶさない）
+const crushObstacles = (x, z, yaw, tops) => {
+	if (typeof globalThis.crushWarBlock !== "function") {
+		return false
+	}
+	let crushed = false
+	TRACK_POINTS.forEach((point, i) => {
+		const [bx, bz] = trackPoint(point, x, z, yaw).map(Math.floor)
+		for (let y = tops[i] + 1; y <= tops[i] + 3; y++) {
+			if (solidAt(bx, y, bz) && globalThis.crushWarBlock(bx, y, bz)) {
+				crushed = true
+			}
+		}
+	})
+	return crushed
+}
+const findTankSpot = (spots, yaw) => {
+	for (const spot of spots) {
+		if ([...jets].some((jet) => jet.type.ground && len(sub(jet.center, spot)) < 6.5)) {
+			continue
+		}
+		const y = Math.round(findGroundY(spot[0], spot[1], spot[2]))
+		const tops = probeTracks(spot[0], spot[2], yaw, TRACK_POINTS.map(() => y), null)
+		if (tops && tops.every((top) => Math.abs(top - y) <= 1)) {
+			return { spot, y, tops }
+		}
+	}
+	return null
+}
+const average = (list) => list.reduce((sum, v) => sum + v, 0) / list.length
+// 足場から、車体の高さと傾きを決める。段差は少しずつ乗り越え、足場が無ければ重力で落ちる
+const settleTank = (jet, dt) => {
+	const highest = Math.max(...jet.tops)
+	const heights = jet.tops.map((top) => Math.max(top, highest - 2))
+	const mean = (test) => average(heights.filter((_, i) => test(TRACK_POINTS[i])))
+	const front = mean(([, z]) => z > 2)
+	const rear = mean(([, z]) => z < -2)
+	const right = mean(([x]) => x > 1)
+	const left = mean(([x]) => x < -1)
+	const y = (front + rear) / 2
+	const pitch = -Math.atan2(front - rear, TANK_LENGTH)
+	const roll = Math.atan2(right - left, TANK_WIDTH)
+	const drop = jet.center[1] - y
+	if (drop > 0.8) {
+		jet.fall = Math.min(jet.fall + 22 * dt, 30)
+		jet.center[1] = Math.max(y, jet.center[1] - jet.fall * dt)
+	} else {
+		if (jet.fall > 9) {
+			sound("carCrash", 0.6, 0.7, jet.center, 60)
+			crewOf(jet).forEach((m) => safe(() => api.shakePlayerCamera(m.pid, 0.6, 300)))
+		}
+		jet.fall = 0
+		jet.center[1] -= drop * 0.35
+	}
+	jet.pitch += (pitch - jet.pitch) * 0.3
+	jet.roll += (roll - jet.roll) * 0.3
+	jet.settled = Math.abs(drop) < 0.01 && Math.abs(pitch - jet.pitch) < 0.005 && Math.abs(roll - jet.roll) < 0.005
+}
+const tooCloseToTank = (jet, x, z) =>
+	[...jets].some((other) => {
+		if (other === jet || !other.type.ground || Math.abs(other.center[1] - jet.center[1]) > 3) {
+			return false
+		}
+		const gap = Math.hypot(other.center[0] - x, other.center[2] - z)
+		return gap < 4.6 && gap < Math.hypot(other.center[0] - jet.center[0], other.center[2] - jet.center[2])
+	})
+
+// 操縦手の入力。前後と旋回を -1 から 1 で返す
+const readTankInput = (jet) => {
+	const m = jet.crew[0]
+	if (!m) {
+		return { move: 0, turn: 0 }
+	}
+	jet.braking = api.isPlayerCrouching(m.pid)
+	const key = (id) => (m.keys.has(id) ? 1 : 0)
+	const move = key("tankForward") - key("tankBack")
+	const turn = key("tankRight") - key("tankLeft")
+	if (jet.braking || move !== 0) {
+		m.auto = false
+	}
+	if (jet.braking) {
+		return { move: 0, turn }
+	}
+	if (!m.auto) {
+		return { move, turn }
+	}
+	const { dir } = api.getPlayerFacingInfo(m.pid)
+	const diff = nearAngle(Math.atan2(dir[0], dir[2]) - jet.yaw, 0)
+	return { move: Math.abs(diff) > 1.2 ? 0 : 1, turn: turn || clamp(diff * 2.5, -1, 1) }
+}
+
+// 砲塔・主砲・重機関銃を、それぞれの乗員の視線へ向ける。角度は車体から見た向きで持つ
+const aimTurrets = (jet, turned, dt) => {
+	const look = (m) => {
+		const d = matTVec(jet.mat, norm(api.getPlayerFacingInfo(m.pid).dir, jet.forward))
+		return { yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }
+	}
+	const slew = (from, to, max) => from + clamp(nearAngle(to - from, 0), -max, max)
+	const [driver, commander] = jet.crew
+	if (driver) {
+		const { yaw, pitch } = look(driver)
+		// 車体が回った分を先に打ち消し、旋回中も砲塔が狙いを保つようにする
+		jet.turretYaw = nearAngle(slew(jet.turretYaw - turned, yaw, CFG.tank.turretRate * dt), 0)
+		jet.gunPitch += clamp(clamp(pitch, -0.16, 0.42) - jet.gunPitch, -1.2 * dt, 1.2 * dt)
+	}
+	if (commander) {
+		const { yaw, pitch } = look(commander)
+		jet.mgYaw = nearAngle(slew(jet.mgYaw - turned, yaw, 8 * dt), 0)
+		jet.mgPitch += (clamp(pitch, -0.4, 1.35) - jet.mgPitch) * 0.6
+	}
+	jet.recoil = jet.recoil < 0.02 ? 0 : jet.recoil * 0.72
+	updateMounts(jet)
+}
+const updateMounts = (jet) => {
+	const turretMat = matMul(jet.mat, eulerToMat(0, jet.turretYaw, 0))
+	const turretAt = matVec(jet.mat, TURRET_AT)
+	const gunMat = matMul(turretMat, eulerToMat(-jet.gunPitch, 0, 0))
+	const gunAt = add(turretAt, matVec(turretMat, GUN_AT), 1)
+	jet.mounts = {
+		turret: { mat: turretMat, at: turretAt },
+		gun: { mat: gunMat, at: add(gunAt, [gunMat[2], gunMat[5], gunMat[8]], -jet.recoil) }, // 撃った反動で砲身が下がる
+		mg: { mat: matMul(jet.mat, eulerToMat(-jet.mgPitch, jet.mgYaw, 0)), at: add(turretAt, matVec(turretMat, MG_AT), 1) },
+	}
+}
+
+const tickTank = (jet, now, dt) => {
+	const c = CFG.tank
+	dropLostRiders(jet, now)
+	const crew = crewOf(jet)
+	if (!jet.pilot && jet.state === "active") {
+		parkTank(jet, now)
+	}
+	if (tickCount % 20 === 0) {
+		jet.settled = false // 止まっている間も、足元が崩れていないかをたまに見る
+	}
+	if (crew.length === 0 && jet.settled && jet.speed === 0) {
+		return
+	}
+
+	const { move, turn } = readTankInput(jet)
+	const wanted = move > 0 ? c.maxSpeed : move < 0 ? -c.reverseSpeed : 0
+	const rate = (jet.braking ? c.brake : wanted * jet.speed < 0 || wanted === 0 ? c.accel * 1.8 : c.accel) * dt
+	jet.speed += clamp(wanted - jet.speed, -rate, rate)
+	const spin = turn * c.turnRate * (1 - 0.35 * Math.min(1, Math.abs(jet.speed) / c.maxSpeed)) * dt
+
+	const old = jet.center.slice()
+	let turned = 0
+	const from = { x: old[0], z: old[2], yaw: jet.yaw }
+	const tryPlace = (yaw, dist, side = 0) => {
+		const x = from.x + Math.sin(yaw) * dist + Math.cos(yaw) * side
+		const z = from.z + Math.cos(yaw) * dist - Math.sin(yaw) * side
+		const tops = dist !== 0 && tooCloseToTank(jet, x, z) ? null : probeTracks(x, z, yaw, jet.tops, from)
+		if (!tops) {
+			return false
+		}
+		turned = yaw - from.yaw
+		Object.assign(jet, { tops, yaw, center: [x, jet.center[1], z] })
+		return true
+	}
+	const dist = jet.speed * dt
+	const moving = spin !== 0 || dist !== 0
+	if ((moving || !jet.settled) && !tryPlace(jet.yaw + spin, dist)) {
+		// 角が当たって進めないときは、少し横や後ろへ押し出されながら曲がる。それも無理なら、進むだけ、曲がるだけの順に試す
+		const push = 0.14
+		const ahead = jet.yaw + spin
+		if (moving && crushObstacles(from.x + Math.sin(ahead) * dist, from.z + Math.cos(ahead) * dist, ahead, jet.tops)) {
+			sound("carCrash", 0.35, 1.3, jet.center, 40)
+		}
+		const slid = moving && (
+			tryPlace(ahead, dist) ||
+			[push, -push].some((side) => tryPlace(jet.yaw + spin, dist * 0.6, side)) ||
+			(spin !== 0 && [[0, 0], [-push, 0], [push, 0], [0, push], [0, -push]].some(([back, side]) => tryPlace(jet.yaw + spin, back, side))) ||
+			(spin !== 0 && tryPlace(jet.yaw, dist)))
+		if (slid) {
+			jet.speed *= 0.9
+		} else {
+			if (Math.abs(jet.speed) > 4) {
+				sound("carCrash", 0.6, 0.8, jet.center, 60)
+				crew.forEach((m) => safe(() => api.shakePlayerCamera(m.pid, 0.4, 250)))
+			}
+			jet.speed = 0
+		}
+	}
+	settleTank(jet, dt)
+	jet.mat = eulerToMat(jet.pitch, jet.yaw, jet.roll)
+	jet.forward = matVec(jet.mat, [0, 0, 1])
+	jet.vel = sub(jet.center, old).map((v) => v / dt)
+	jet.lead = jet.vel.map((v) => (v * CFG.renderDelayMs) / 1000)
+	aimTurrets(jet, turned, dt)
+	placeJet(jet)
+
+	for (const m of crew) {
+		followSeat(m, seatFeet(m, jet.center), jet.vel, dt)
+		showBody(m, !!m.crew.exposed && Math.abs(jet.speed) < 1) // 走っている間は、体が車体から遅れて見えるので隠す
+		tickGun(m, now)
+		if (tickCount % 5 === 0) {
+			updateHud(m, now)
+		}
+	}
+	tankEffects(jet, now)
+}
+
+const tankEffects = (jet, now) => {
+	const pace = Math.abs(jet.speed) / CFG.tank.maxSpeed
+	if (jet.audio !== null && tickCount % 6 === 0) {
+		api.updateAudioEntity(jet.audio, { volume: 0.35 + pace * 0.35, rate: 0.55 + pace * 0.45 })
+	}
+	if (pace > 0.15 && tickCount % 3 === 0) {
+		const end = jet.speed > 0 ? -3 : 3
+		for (const side of [-1.4, 1.4]) {
+			const [lo, hi] = box(pointOn(jet, [side, 0.15, end]), 0.25)
+			particles({
+				texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-0.4, 0.3, -0.4], dir2: [0.4, 1, 0.4], life: [0.5, 1.1],
+				power: [0.5, 1.8], size: [0.5, 1], count: 2, colors: DUST_COLORS,
+			})
+		}
+	}
+	if (jet.pilot && tickCount % 8 === 0) {
+		particles({
+			texture: "pixel_puff_6", pos1: pointOn(jet, [0.8, 1.5, -3.2]), dir1: [-0.2, 0.6, -0.2], dir2: [0.2, 1.2, 0.2], life: [0.5, 1],
+			power: [0.4, 1], size: [0.3, 0.6], count: 2, colors: DARK_SMOKE_COLORS,
+		})
+	}
+	if (now < jet.flareUntil && tickCount % 3 === 0) {
+		smokeRing(jet, 9)
+	}
+	if (jet.hp < jet.type.hp * 0.35 && tickCount % 4 === 0) {
+		darkSmoke(pointOn(jet, [0, 1.6, -2.3]), 0.3, 3)
+	}
+}
+
+// ============================================================================
+// 12. 右側の表示と、毎tickの処理
+// ============================================================================
+const GOOD = "#8fe388"
+const WARN = "#ffb36b"
+const readyRow = (label, readyAt, now) => [`${label}  ${now >= readyAt ? "READY" : secondsLeft(readyAt, now)}`, now >= readyAt ? GOOD : WARN]
+const crewRow = (jet, label) => [`${label}  ${crewOf(jet).length}/${jet.crew.length}人`, "#ffffff"]
+const flareRow = (jet, now) => {
+	const [text, color] = readyRow(jet.type.flare.label + "CT", jet.flareReadyAt, now)
+	return now < jet.flareUntil ? [jet.type.flare.label + "CT  作動中", color] : [text, color]
+}
+const airRows = (m, now) => {
+	const { jet, index } = m
+	const { missile, bomb, modes, crew } = jet.type
+	const mode = modes[jet.mode]
+	const speed = jet.hold ? ["搭乗待ち", "#ffd86b"] : jet.braking ? ["減速中", "#ffd86b"] : [mode.name, mode.color]
+	const rows = [
+		["速度モード  " + speed[0], speed[1]],
+		["高度  " + Math.round(jet.neck[1] - NECK_HEIGHT), "#ffffff"],
+	]
+	if (crew.length > 1) {
+		rows.push(crewRow(jet, "搭乗人数"))
+	}
+	if (index === 0) {
+		if (missile) {
+			rows.push(readyRow(missile.label + "CT", jet.missileReadyAt, now))
+		}
+		if (bomb) {
+			rows.push([`${bomb.label}  残り ${jet.bombs} / ${bomb.load}`, jet.bombs > 0 ? GOOD : "#ff7b7b"])
+		}
+		rows.push(flareRow(jet, now))
+	}
+	if (crew.length > 1) {
+		const waiting = crewOf(jet).length - (jet.pilot ? 1 : 0)
+		rows.push(...(index > 0
+			? [["空挺降下  1キーを選んで右クリック", GOOD], ["または !eject で降下", "#c8d2dc"]]
+			: jet.hold
+				? [["離陸  ジャンプキー", GOOD]]
+				: [[`空挺降下  乗客 ${waiting}人が降下できます`, waiting > 0 ? GOOD : "#c8d2dc"]]))
+	}
+	return rows
+}
+const tankRows = (m, now) => {
+	const { jet, index } = m
+	const rows = [[`速度  ${Math.abs(jet.speed).toFixed(0)} / ${CFG.tank.maxSpeed}${jet.braking ? "  ブレーキ" : m.auto ? "  自動前進" : ""}`, "#ffffff"], crewRow(jet, "乗員")]
+	if (index === 0) {
+		rows.push(readyRow("主砲", jet.cannonReadyAt, now))
+	} else {
+		rows.push([jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
+	}
+	rows.push(flareRow(jet, now))
+	return rows
+}
+const updateHud = (m, now) => {
+	const { jet, pid } = m
+	const { type } = jet
+	const hp = Math.max(0, Math.ceil(jet.hp))
+	const hpColor = hp > type.hp * 0.6 ? GOOD : hp > type.hp * 0.3 ? "#ffd86b" : "#ff7b7b"
+	const rows = [
+		[`${type.group === "jet" ? "機体" : type.noun}HP  ${hp} / ${type.hp}`, hpColor],
+		...(type.ground ? tankRows(m, now) : airRows(m, now)),
+		["視点  " + viewOf(m).name, "#ffffff"],
+		...(askWar("getWarHudRows", pid) || []), // 試合の残り時間など
+	]
+	const key = JSON.stringify(rows)
+	if (key !== m.hudText) {
+		m.hudText = key
+		api.setClientOption(
+			pid, "RightInfoText",
+			rows.map(([str, color], i) => ({ str: str + (i < rows.length - 1 ? "\n" : ""), style: { color } })),
+		)
+	}
+}
+
+// 他の要因で部品メッシュが消されたときに作り直す
+const repairParts = (jet, now) => {
+	if (now < jet.rebuildAt || !jet.parts.includes(null)) {
+		return
+	}
+	jet.rebuildAt = now + 1000
+	for (let i = 0; i < jet.parts.length; i++) {
+		if (!jet.parts[i]) {
+			createPart(jet, i)
+		}
+	}
+	if (jet.state === "active" && !jet.type.ground) {
+		setNozzleGlow(jet, jet.mode)
+	}
+	placeJet(jet)
+}
+
+const tickJet = (jet, now, dt) => {
+	if (jet.state === "wreck") {
+		tickWreck(jet, now, dt)
+	} else if (jet.type.ground) {
+		tickTank(jet, now, dt)
+	} else if (jet.state === "active") {
+		tickFlight(jet, now, dt)
+	}
+	if (jet.state === "parked" && crewOf(jet).length === 0 && now >= jet.parkedUntil) {
+		removeJet(jet)
+	}
+	if (jet.state === "active" || jet.state === "parked") {
+		repairParts(jet, now)
+	}
+}
+
+const jetTick = (ms) => {
+	const now = api.now()
+	const dt = (ms || 50) / 1000
+	tickCount++
+	if (tickCount === 1) {
+		cleanUpAfterReload(now)
+	}
+	for (const jet of [...jets]) {
+		try {
+			tickJet(jet, now, dt)
+			jet.errors = 0
+		} catch (e) {
+			logError(e)
+			// 失敗が続く機体は、乗員を解放してから片付ける
+			if (++jet.errors >= 20) {
+				removeJet(jet)
+			}
+		}
+	}
+	for (const shot of [...projectiles]) {
+		try {
+			tickShot(shot, now, dt)
+		} catch (e) {
+			logError(e)
+			removeShot(shot)
+		}
+	}
+	tickBursts(now)
+	for (const [pid, glide] of [...gliders]) {
+		try {
+			tickGlide(pid, glide, now)
+		} catch (e) {
+			logError(e)
+			endGlide(pid)
+		}
+	}
+	while (joinChecks.length && joinChecks[0].at <= now) {
+		const { pid } = joinChecks.shift()
+		if (safe(() => api.playerIsInGame(pid), false) && !riders.has(pid)) {
+			restoreFromBackup(pid, false)
+		}
+	}
+	if ((entitiesDirty && now - entitiesSavedAt > 1000) || (liveEntities.size > 0 && now - entitiesSavedAt > 60000)) {
+		saveEntityList(now)
+	}
+}
+
+// ============================================================================
+// 13. 入力とイベント
+// ============================================================================
+const COMMANDS = {
+	"!jet": (pid, now, word) => {
+		const typeId = word || "stealth"
+		if (typeId === "tank" || !Object.prototype.hasOwnProperty.call(TYPES, typeId)) {
+			say(pid, "!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機", "#ffcf6b")
+			return
+		}
+		summon(pid, typeId, now)
+	},
+	"!transport": (pid, now) => summon(pid, "transport", now),
+	"!tank": (pid, now) => summon(pid, "tank", now),
+	"!eject": (pid, now) => {
+		if (riders.has(pid)) {
+			leaveJet(pid, now)
+		} else {
+			say(pid, "戦闘機や戦車に搭乗していません", "#ffcf6b")
+		}
+	},
+}
+
+// 右クリックで乗る機体を決める。メッシュを直接狙えていないときは視線と機体の交差で判定する
+const findJetToBoard = (pid, targetEId) => {
+	const direct = targetEId ? partJet.get(targetEId) : null
+	if (direct) {
+		return direct
+	}
+	const open = [...jets].filter(hasFreeSeat)
+	if (open.length === 0) {
+		return null
+	}
+	const eye = add(api.getPosition(pid), [0, EYE_HEIGHT, 0], 1)
+	const dir = norm(api.getPlayerFacingInfo(pid).dir, [0, 0, 1])
+	let best = null
+	for (const jet of open) {
+		const dist = hitJet(eye, dir, CFG.boardRange, jet, 0)
+		if (dist >= 0 && (!best || dist < best.dist)) {
+			best = { jet, dist }
+		}
+	}
+	return best && best.jet
+}
+// 処理したら true
+const onAlt = (pid, targetEId) => {
+	const now = api.now()
+	const own = riders.get(pid)
+	if (own) {
+		return handleTool(own, now)
+	}
+	const jet = findJetToBoard(pid, targetEId)
+	if (!jet || (jet.state !== "parked" && !(jet.state === "active" && jet.crew.length > 1))) {
+		return false
+	}
+	// 押しっぱなしの間は、同じ案内を何度も出さない
+	const last = altInput.get(pid)
+	altInput.set(pid, { at: now, slot: -1 })
+	if (last && last.slot === -1 && now - last.at < HOLD_GAP_MS) {
+		return true
+	}
+	if (isEnemyJet(pid, jet)) {
+		say(pid, `敵チームの${jet.type.noun}には乗れません`, "#ffcf6b")
+		return true
+	}
+	boardJet(pid, jet, now)
+	return true
+}
+
+const onLeave = (pid) => {
+	const now = api.now()
+	const m = riders.get(pid)
+	if (m) {
+		const { jet, backup, index } = m
+		if (index === 0 && !jet.type.ground) {
+			evacuate(jet, isAirborne(jet), now)
+		}
+		releaseRider(m, "none", now)
+		// 退出時の復元が保存に間に合わない場合に備え、控えは次の参加まで残す
+		saveBackup(pid, backup)
+		if (index === 0 && jet.type.ground) {
+			parkTank(jet, now)
+		}
+		if (index === 0 && !jet.type.ground) {
+			removeJet(jet)
+		} else {
+			refreshInteraction(jet)
+		}
+	}
+	removeOwnParked(pid, true)
+	const glide = gliders.get(pid)
+	if (glide) {
+		endGlide(pid)
+		saveBackup(pid, { slots: glide.slots, opts: glide.opts })
+	}
+	altInput.delete(pid)
+	lastSummonAt.delete(pid)
+	lastView.delete(pid)
+	if (entitiesDirty) {
+		saveEntityList(now)
+	}
+}
+// その人が出した、無人の機体を片付ける
+const removeOwnParked = (pid, withTanks) => {
+	for (const jet of [...jets]) {
+		if (jet.owner === pid && jet.state === "parked" && crewOf(jet).length === 0 && (withTanks || !jet.type.ground)) {
+			removeJet(jet)
+		}
+	}
+}
+// その人を席やグライダーから外し、持ち物を元に戻す。操縦していた航空機は片付け、戦車はその場に残す
+const leaveSeat = (pid, now) => {
+	const m = riders.get(pid)
+	if (m) {
+		const { jet, index } = m
+		api.setVelocity(pid, 0, 0, 0)
+		if (index === 0 && !jet.type.ground) {
+			evacuate(jet, isAirborne(jet), now)
+		}
+		releaseRider(m, "none", now)
+		if (index > 0) {
+			refreshInteraction(jet)
+		} else if (jet.type.ground) {
+			parkTank(jet, now)
+			refreshInteraction(jet)
+		} else {
+			removeJet(jet)
+		}
+	}
+	endGlide(pid)
+}
+
+const shutdown = () => {
+	clearVehicles()
+	for (const pid of [...gliders.keys()]) {
+		endGlide(pid)
+	}
+	saveEntityList(api.now())
+}
+
+// ============================================================================
+// 14. コールバック登録（既存の同名コールバックは残して先に呼ぶ）
+// ============================================================================
+// 対戦ゲーム側から使う関数
+globalThis.isJetPilot = (id) => riders.has(id) && !riders.get(id).jet.type.ground // 航空機に乗っている（乗客も含む）
+globalThis.isInVehicle = (id) => riders.has(id) // 戦車も含めて、何かに乗っている
+// 滑走路などの決まった場所 pos（候補を並べた一覧でもよい）に、dir へ向けて出し、そのまま乗せる
+globalThis.launchJetAt = (id, pos, dir, typeId = "stealth") => {
+	const now = api.now()
+	summon(id, typeId, now, { spots: Array.isArray(pos[0]) ? pos : [pos], dir })
+	const jet = [...jets].find((j) => j.owner === id && j.state === "parked" && j.type === TYPES[typeId])
+	if (jet) {
+		boardJet(id, jet, now)
+	}
+}
+// 乗り物やグライダーから降ろし、元の状態へ戻す。戦車はその場に残す
+globalThis.leaveVehicle = (id) => {
+	leaveSeat(id, api.now())
+	removeOwnParked(id, false)
+}
+// 試合終了などで、その人の機体・戦車・グライダーをすべて片付けて元の状態へ戻す
+globalThis.dismissJet = (id) => {
+	leaveSeat(id, api.now())
+	removeOwnParked(id, true)
+}
+
+// その場所の近くに機体があるか。戦場の修復で、機体をブロックに埋めないために使う
+globalThis.isVehicleNear = (pos, range) => [...jets].some((jet) => len(sub(jet.center, pos)) <= range)
+// 出ている機体・戦車・弾をすべて消す。乗っている人は降ろす
+globalThis.clearVehicles = () => {
+	bursts.length = 0
+	;[...projectiles].forEach(removeShot)
+	;[...jets].forEach(removeJet)
+}
+
+const existing = (fn) => (typeof fn === "function" && !fn.isJetCallback ? fn : () => undefined)
+const mark = (fn) => {
+	fn.isJetCallback = true
+	return fn
+}
+
+const prevTick = existing(typeof tick === "undefined" ? null : tick)
+tick = mark((ms) => {
+	prevTick(ms)
+	jetTick(ms)
+})
+
+const prevChat = existing(typeof onPlayerChat === "undefined" ? null : onPlayerChat)
+onPlayerChat = mark((playerId, message, channelName) => {
+	const [name, word = "", extra] = String(message).trim().toLowerCase().split(/\s+/)
+	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet")) {
+		safe(() => COMMANDS[name](playerId, api.now(), word))
+		return false
+	}
+	return prevChat(playerId, message, channelName)
+})
+
+const prevAlt = existing(typeof onPlayerAltAction === "undefined" ? null : onPlayerAltAction)
+onPlayerAltAction = mark((playerId, x, y, z, block, targetEId) => {
+	if (!safe(() => onAlt(playerId, targetEId), false)) {
+		return prevAlt(playerId, x, y, z, block, targetEId)
+	}
+})
+
+const prevClickUp = existing(typeof onPlayerClickUp === "undefined" ? null : onPlayerClickUp)
+onPlayerClickUp = mark((playerId, wasAltClick, x, y, z, block, targetEId) => {
+	const m = riders.get(playerId)
+	if (m && wasAltClick) {
+		altInput.delete(playerId)
+		// 短いクリックでも最低1発は出るよう、撃つ前なら止めない
+		if (m.nextShotAt > m.gunUntil - 200) {
+			m.gunUntil = 0
+		}
+	}
+	return prevClickUp(playerId, wasAltClick, x, y, z, block, targetEId)
+})
+
+const prevJump = existing(typeof onPlayerJump === "undefined" ? null : onPlayerJump)
+onPlayerJump = mark((playerId) => {
+	const m = riders.get(playerId)
+	if (m) {
+		safe(() => onJump(m, api.now()))
+	}
+	return prevJump(playerId)
+})
+
+// 戦車の走行キー
+const prevPressed = existing(typeof onPlayerPressedButton === "undefined" ? null : onPlayerPressedButton)
+onPlayerPressedButton = mark((playerId, buttonId) => {
+	const m = riders.get(playerId)
+	if (m && TANK_BUTTONS.some((button) => button.id === buttonId)) {
+		m.keys.add(buttonId)
+		return
+	}
+	return prevPressed(playerId, buttonId)
+})
+const prevReleased = existing(typeof onPlayerReleasedButton === "undefined" ? null : onPlayerReleasedButton)
+onPlayerReleasedButton = mark((playerId, buttonId) => {
+	if (TANK_BUTTONS.some((button) => button.id === buttonId)) {
+		const m = riders.get(playerId)
+		if (m) {
+			m.keys.delete(buttonId)
+		}
+		return
+	}
+	return prevReleased(playerId, buttonId)
+})
+
+const prevSelect = existing(typeof onPlayerSelectInventorySlot === "undefined" ? null : onPlayerSelectInventorySlot)
+onPlayerSelectInventorySlot = mark((playerId, slotIndex) => {
+	const m = riders.get(playerId)
+	if (m) {
+		safe(() => onSelectSlot(m, slotIndex, api.now()))
+	}
+	return prevSelect(playerId, slotIndex)
+})
+
+const prevJoin = existing(typeof onPlayerJoin === "undefined" ? null : onPlayerJoin)
+onPlayerJoin = mark((playerId, fromGameReset) => {
+	prevJoin(playerId, fromGameReset)
+	joinChecks.push({ pid: playerId, at: api.now() + 1000 })
+})
+
+const prevLeave = existing(typeof onPlayerLeave === "undefined" ? null : onPlayerLeave)
+onPlayerLeave = mark((playerId, serverIsShuttingDown) => {
+	safe(() => onLeave(playerId))
+	return prevLeave(playerId, serverIsShuttingDown)
+})
+
+const prevClose = existing(typeof onClose === "undefined" ? null : onClose)
+onClose = mark((serverIsShuttingDown) => {
+	safe(shutdown)
+	return prevClose(serverIsShuttingDown)
+})
+
+// 死亡時は、持ち物が落ちる前に操縦アイテムを元の持ち物へ戻す
+const prevKill = existing(typeof onAttemptKillPlayer === "undefined" ? null : onAttemptKillPlayer)
+onAttemptKillPlayer = mark((killedPlayer, attackingLifeform) => {
+	const result = prevKill(killedPlayer, attackingLifeform)
+	if (result !== "preventDeath") {
+		safe(() => {
+			const m = riders.get(killedPlayer)
+			if (m && m.index === 0 && !m.jet.type.ground) {
+				explosionEffect(m.jet.center, 1)
+			}
+			leaveSeat(killedPlayer, api.now())
+		})
+	}
+	return result
+})
+
+// 搭乗中の人への攻撃は、機体HPが肩代わりする
+const absorbDamage = (riderId, attackerId, damage, item, info) => {
+	const m = riders.get(riderId)
+	if (!m) {
+		return false
+	}
+	const cause = info && info.cause
+	if (cause !== "Fall") {
+		safe(() => damageFromGame(m.jet, damage * CFG.incomingDamageMult, attackerId, item, cause, api.now()))
+	}
+	return true
+}
+const prevPvp = existing(typeof onPlayerDamagingOtherPlayer === "undefined" ? null : onPlayerDamagingOtherPlayer)
+onPlayerDamagingOtherPlayer = mark((attacker, damaged, damage, withItem, bodyPart, damagerDbId, info) => {
+	const result = prevPvp(attacker, damaged, damage, withItem, bodyPart, damagerDbId, info)
+	if (result === "preventDamage") {
+		return result
+	}
+	return absorbDamage(damaged, attacker, typeof result === "number" ? result : damage, withItem, info) ? "preventDamage" : result
+})
+const prevMobHit = existing(typeof onMobDamagingPlayer === "undefined" ? null : onMobDamagingPlayer)
+onMobDamagingPlayer = mark((mobId, damaged, damage, withItem, info) => {
+	const result = prevMobHit(mobId, damaged, damage, withItem, info)
+	if (result === "preventDamage") {
+		return result
+	}
+	return absorbDamage(damaged, null, typeof result === "number" ? result : damage, withItem, info) ? "preventDamage" : result
+})
+const prevMeshHit = existing(typeof onPlayerDamagingMeshEntity === "undefined" ? null : onPlayerDamagingMeshEntity)
+onPlayerDamagingMeshEntity = mark((playerId, damagedId, damage, withItem) => {
+	const jet = partJet.get(damagedId)
+	if (jet && !(riders.has(playerId) && riders.get(playerId).jet === jet)) {
+		safe(() => {
+			if (damageFromGame(jet, damage, playerId, withItem, null, api.now())) {
+				api.sendHitmarker(playerId, false)
+			}
+		})
+	}
+	return prevMeshHit(playerId, damagedId, damage, withItem)
+})
+
+const prevDeleted = existing(typeof onEntityDeleted === "undefined" ? null : onEntityDeleted)
+onEntityDeleted = mark((eId, entityType) => {
+	const jet = partJet.get(eId)
+	if (jet) {
+		partJet.delete(eId)
+		liveEntities.delete(eId)
+		entitiesDirty = true
+		jet.parts = jet.parts.map((p) => (p && p.id === eId ? null : p))
+	}
+	return prevDeleted(eId, entityType)
+})
+
+const prevDrop = existing(typeof onPlayerDropItem === "undefined" ? null : onPlayerDropItem)
+onPlayerDropItem = mark((playerId, x, y, z, itemName, itemAmount, fromIdx) => {
+	const m = riders.get(playerId)
+	if ((m && fromIdx < m.crew.tools.length) || (gliders.has(playerId) && fromIdx === 0)) {
+		return "preventDrop"
+	}
+	return prevDrop(playerId, x, y, z, itemName, itemAmount, fromIdx)
+})
+})()

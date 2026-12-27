@@ -50,7 +50,9 @@ const CFG = {
 	bombRadius: 8,
 	bombKnockback: 16,
 	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
-	bombCooldownMs: 800, // 長押しでこの間隔ごとに連続投下
+	bombLoad: 8, // 積める数。F-22 が胴体内に積む小型爆弾（GBU-39）と同じ8発
+	bombRearmMs: 1000, // 地面の近くで停止している間、この間隔で1発ずつ補給する
+	bombCooldownMs: 400, // 長押しでこの間隔ごとに連続投下
 	bombBreakBlocks: false, // true で着弾点のブロックを破壊する
 	bombBreakRadius: 4,
 	bombSight: true, // 爆弾を選んでいる間、着弾予想地点に赤い印を出す
@@ -75,14 +77,19 @@ const CFG = {
 	ignorePvpSetting: true, // false で、canAttack が許可された相手にだけダメージを与える
 
 	// --- 見た目・カメラ ---
-	cameraZoom: 13, // カメラを機体の後ろへ離す距離（ゲーム側の上限は15）
-	cameraLift: 3, // 自機が照準に重ならないようカメラを上げる量
+	// 視点。7キーを押すたびに上から順に切り替わる（増減・並べ替えも可。先頭が最初の視点）
+	// zoom はカメラを後ろへ離す距離で、0 は一人称。lift は自機が照準に重ならないようカメラを上げる量
+	views: [
+		{ name: "標準", zoom: 13, lift: 3 },
+		{ name: "遠め", zoom: 22, lift: 5 },
+		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
+	],
 	hidePilot: true, // 操縦中はパイロットの体を隠す
 	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
 	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ
 	hideDist: 200,
 
-	// --- 操縦アイテム（スロット0から5） ---
+	// --- 操縦アイテム（スロット0から6） ---
 	tools: [
 		{ item: "Motor", name: "スロットル切替", desc: "HOVER / CRUISE / AFTERBURNER。ジャンプキーでも切替" },
 		{ item: "Ammo", name: "バルカン機銃", desc: "右クリック長押しで連射" },
@@ -90,6 +97,7 @@ const CFG = {
 		{ item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" },
 		{ item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
 		{ item: "Bouncy Bomb", name: "爆弾", desc: "進む勢いのまま落ちる。長押しで連続投下" },
+		{ item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元の武器に戻る" },
 	],
 }
 
@@ -145,6 +153,7 @@ const ROT_SIGN = [-1, 1, -1]
 const TAKEOFF_SPEED = 5 // 離陸直後に最低限上昇する速さ
 const HOLD_GAP_MS = 260 // この間隔以内の右クリックは「押しっぱなし」とみなす
 const TOOL_COUNT = CFG.tools.length
+const VIEW_SLOT = 6
 const DB_BACKUP = "jetBackup"
 const DB_ENTITIES = "jetEntities"
 // 操縦中に書き換え、降機時に元へ戻すクライアントオプション
@@ -155,6 +164,7 @@ const OPTION_KEYS = [
 	"airAccScale",
 	"inventoryItemsMoveable",
 	"cameraPositionOffset",
+	"maxPlayerZoom",
 	"cameraTint",
 	"airJumpCount",
 	"jumpAmount",
@@ -174,6 +184,7 @@ const projectiles = new Set() // 飛んでいるミサイルと爆弾
 const gliders = new Map() // プレイヤーID -> { startedAt, until, opts, slots }
 const altInput = new Map() // プレイヤーID -> { at, slot }
 const lastSummonAt = new Map()
+const lastView = new Map() // プレイヤーID -> 最後に選んだ視点。次に乗ったときも使う
 const joinChecks = [] // 参加直後に操縦アイテムの残りを片付ける予約
 const liveEntities = new Set() // このコードが作って、まだ消していないエンティティ
 let entitiesDirty = false
@@ -546,8 +557,20 @@ const createPart = (jet, index) => {
 		safe(() => api.setPlayerOpacity(id, part.opacity))
 	}
 	setPartInteraction(jet, id)
+	if (jet.pilot && isCockpit(jet)) {
+		showPartToPilot(jet, index, false)
+	}
 	return true
 }
+// 一人称では自分の機体が画面をふさぐので、本人にだけ見えなくする
+const isCockpit = (jet) => CFG.views[jet.view].zoom <= 0
+const showPartToPilot = (jet, index, visible) => {
+	const p = jet.parts[index]
+	if (p) {
+		safe(() => api.setPlayerOpacityForOnePlayer(jet.pilot, p.id, visible ? PARTS[index].opacity || 1 : 0))
+	}
+}
+const showJetToPilot = (jet, visible) => PARTS.forEach((_, index) => showPartToPilot(jet, index, visible))
 // 駐機中は右クリックで乗れる。操縦中は敵から撃てるが、自分の照準は自機に吸われない
 const setPartInteraction = (jet, id) => {
 	safe(() => {
@@ -651,6 +674,7 @@ const summonJet = (pid, now) => {
 		pilot: null,
 		state: "parked",
 		hp: CFG.jetHp,
+		bombs: CFG.bombLoad,
 		center: [spot[0], findGroundY(spot[0], pos[1], spot[2]) + PARKED_CENTER_Y, spot[2]],
 		vel: [0, 0, 0],
 		forward: flat,
@@ -716,6 +740,9 @@ const boardJet = (pid, jet, now) => {
 		lift: { y: 0, sent: 0, total: 0, count: 0 },
 		braking: false,
 		boostAt: 0,
+		view: 0,
+		viewAt: 0,
+		weaponSlot: 1,
 		liftOffAt: now + 300, // 座席への移動が相手に届くのを待ってから浮く
 		takeoffUntil: now + 1300,
 		graceUntil: now + 2000,
@@ -725,6 +752,7 @@ const boardJet = (pid, jet, now) => {
 		nextShotAt: 0,
 		missileReadyAt: 0,
 		bombReadyAt: 0,
+		rearmAt: 0,
 		flareReadyAt: 0,
 		flareUntil: 0,
 		barrel: 1,
@@ -746,7 +774,7 @@ const boardJet = (pid, jet, now) => {
 		airFrictionScale: 0,
 		airAccScale: 0,
 		inventoryItemsMoveable: false,
-		cameraPositionOffset: [0, CFG.cameraLift, 0],
+		maxPlayerZoom: Math.max(15, ...CFG.views.map((view) => view.zoom)),
 		airJumpCount: 1000, // 空中でもジャンプキーを受け取るため
 		jumpAmount: 1,
 		...Object.fromEntries(turnOff.map((key) => [key, false])),
@@ -761,7 +789,7 @@ const boardJet = (pid, jet, now) => {
 	api.setSelectedInventorySlotI(pid, 1)
 	altInput.set(pid, { at: now, slot: 1 })
 	safe(() => api.setPlayerPose(pid, "sitting"))
-	safe(() => api.setCameraZoom(pid, CFG.cameraZoom))
+	setView(jet, lastView.get(pid) || 0)
 	if (CFG.hidePilot) {
 		safe(() => api.setTargetedPlayerSettingForEveryone(pid, "opacity", 0, true))
 		safe(() => api.setPlayerOpacityForOnePlayer(pid, pid, 0))
@@ -775,7 +803,19 @@ const boardJet = (pid, jet, now) => {
 	}, null)
 	setNozzleGlow(jet, 1)
 	say(pid, "搭乗しました。見ている方向へ飛びます。しゃがみで減速・停止、ジャンプで加速切替")
-	say(pid, "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾")
+	say(pid, "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾。7キーで視点切替")
+}
+
+const setView = (jet, index) => {
+	const wasCockpit = isCockpit(jet)
+	const { zoom, lift } = CFG.views[index]
+	jet.view = index
+	lastView.set(jet.pilot, index)
+	safe(() => api.setClientOption(jet.pilot, "cameraPositionOffset", [0, lift, 0]))
+	safe(() => api.setCameraZoom(jet.pilot, zoom))
+	if (isCockpit(jet) !== wasCockpit) {
+		showJetToPilot(jet, wasCockpit)
+	}
 }
 
 // 操縦を終わらせ、プレイヤーを元の状態へ戻す。機体の処理は呼び出し側が行う
@@ -783,6 +823,9 @@ const releasePilot = (jet, glide, now) => {
 	const pid = jet.pilot
 	pilotJet.delete(pid)
 	altInput.delete(pid)
+	if (isCockpit(jet)) {
+		showJetToPilot(jet, true) // 残骸や駐機中の機体は本人にも見えるように戻す
+	}
 	jet.pilot = null
 	const { slots, opts } = jet.backup
 	restoreSlots(pid, slots)
@@ -1017,9 +1060,10 @@ const aimFrom = (jet, muzzle, range) => {
 	const info = api.getPlayerFacingInfo(jet.pilot)
 	const dir = norm(info.dir, jet.forward)
 	// 返ってくる位置にカメラの上げ幅が入っていなければ足し、画面中央の線に弾を合わせる
+	const { lift } = CFG.views[jet.view]
 	const rel = sub(info.camPos, add(api.getPosition(jet.pilot), [0, EYE_HEIGHT, 0], 1))
-	const raised = rel[1] - dot(rel, dir) * dir[1] > (CFG.cameraLift * (1 - dir[1] * dir[1])) / 2
-	const cam = raised ? info.camPos : add(info.camPos, [0, CFG.cameraLift, 0], 1)
+	const raised = rel[1] - dot(rel, dir) * dir[1] > (lift * (1 - dir[1] * dir[1])) / 2
+	const cam = raised ? info.camPos : add(info.camPos, [0, lift, 0], 1)
 	const start = add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir)))
 	const target = findTarget(start, dir, range, jet.pilot, jet, CFG.gunHitRadius)
 	return norm(sub(add(start, dir, target ? Math.max(target.dist, 6) : range), muzzle), dir)
@@ -1106,14 +1150,37 @@ const fireMissile = (jet, now) => {
 
 // 爆弾は機体の速度を引き継いで放物線で落ちる。待ち時間の間は何もしないので、長押しで連続投下になる
 const BOMB_BAY = [0, -0.7, -0.6]
-const dropBomb = (jet, now) => {
+const BOMBS_EMPTY = "爆弾を使い切りました。地面の近くでしゃがんで停止すると補給できます"
+const dropBomb = (jet, held, now) => {
+	if (jet.bombs <= 0) {
+		if (!held) {
+			say(jet.pilot, BOMBS_EMPTY, "#ffcf6b")
+		}
+		return
+	}
 	if (now < jet.bombReadyAt) {
 		return
 	}
 	jet.bombReadyAt = now + CFG.bombCooldownMs
 	const shot = launch(jet, WEAPONS.bomb, BOMB_BAY, jet.order.slice(), now)
 	if (shot) {
+		jet.bombs--
+		jet.rearmAt = now + CFG.bombRearmMs
 		sound("carDoorOpen", 0.6, 0.8, shot.pos, 50)
+		if (jet.bombs === 0) {
+			say(jet.pilot, BOMBS_EMPTY, "#ffcf6b")
+		}
+	}
+}
+// 地面の近くで停止している間だけ、1発ずつ積み直す
+const rearmBombs = (jet, now) => {
+	if (jet.bombs >= CFG.bombLoad || now < jet.rearmAt) {
+		return
+	}
+	jet.rearmAt = now + CFG.bombRearmMs
+	if (jet.speed < 1 && blockDistance(jet.center, [0, -1, 0], FLY_CENTER_Y + 3) >= 0) {
+		jet.bombs++
+		safe(() => api.playSound(jet.pilot, "carDoorClose", 0.5, 0.8))
 	}
 }
 // dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
@@ -1291,7 +1358,7 @@ const handleTool = (jet, now) => {
 		return
 	}
 	if (slot === 5) {
-		dropBomb(jet, now)
+		dropBomb(jet, held, now)
 		return
 	}
 	if (held) {
@@ -1305,7 +1372,29 @@ const handleTool = (jet, now) => {
 		useFlare(jet, now)
 	} else if (slot === 4) {
 		leaveJet(pid, now)
+	} else if (slot === VIEW_SLOT) {
+		switchView(jet, now)
 	}
+}
+
+const switchView = (jet, now) => {
+	// 選んだときと右クリックの両方で呼ばれるので、続けて2回進まないようにする
+	if (now - jet.viewAt < 200) {
+		return
+	}
+	jet.viewAt = now
+	setView(jet, (jet.view + 1) % CFG.views.length)
+	safe(() => api.playSound(jet.pilot, "carDoorClose", 0.3, 2))
+	updateHud(jet, now)
+}
+// 視点のスロットは選ぶだけで働き、すぐに直前の武器へ戻す
+const onSelectSlot = (jet, slot, now) => {
+	if (slot !== VIEW_SLOT) {
+		jet.weaponSlot = slot
+		return
+	}
+	switchView(jet, now)
+	api.setSelectedInventorySlotI(jet.pilot, jet.weaponSlot)
 }
 
 // ============================================================================
@@ -1426,6 +1515,7 @@ const tickFlight = (jet, now, dt) => {
 		fireGun(jet, now)
 	}
 	flightEffects(jet, now)
+	rearmBombs(jet, now)
 	if (tickCount % 4 === 0 && CFG.bombSight && api.getSelectedInventorySlotI(pid) === 5) {
 		drawBombSight(jet)
 	}
@@ -1528,8 +1618,9 @@ const updateHud = (jet, now) => {
 		["速度モード  " + (jet.braking ? "減速中" : mode.name), jet.braking ? "#ffd86b" : mode.color],
 		["高度  " + Math.round(jet.center[1] - FLY_CENTER_Y), "#ffffff"],
 		["ミサイルCT  " + wait(jet.missileReadyAt), now >= jet.missileReadyAt ? "#8fe388" : "#ffb36b"],
-		["爆弾CT  " + wait(jet.bombReadyAt), now >= jet.bombReadyAt ? "#8fe388" : "#ffb36b"],
+		["爆弾  残り " + jet.bombs + " / " + CFG.bombLoad, jet.bombs > 0 ? "#8fe388" : "#ff7b7b"],
 		["フレアCT  " + flare, now >= jet.flareReadyAt ? "#8fe388" : "#ffb36b"],
+		["視点  " + CFG.views[jet.view].name, "#ffffff"],
 	]
 	const key = JSON.stringify(rows)
 	if (key !== jet.hudText) {
@@ -1687,6 +1778,7 @@ const onLeave = (pid) => {
 	}
 	altInput.delete(pid)
 	lastSummonAt.delete(pid)
+	lastView.delete(pid)
 	if (entitiesDirty) {
 		saveEntityList(now)
 	}
@@ -1761,6 +1853,15 @@ onPlayerJump = mark((playerId) => {
 		safe(() => toggleBoost(jet, api.now()))
 	}
 	return prevJump(playerId)
+})
+
+const prevSelect = existing(typeof onPlayerSelectInventorySlot === "undefined" ? null : onPlayerSelectInventorySlot)
+onPlayerSelectInventorySlot = mark((playerId, slotIndex) => {
+	const jet = pilotJet.get(playerId)
+	if (jet) {
+		safe(() => onSelectSlot(jet, slotIndex, api.now()))
+	}
+	return prevSelect(playerId, slotIndex)
 })
 
 const prevJoin = existing(typeof onPlayerJoin === "undefined" ? null : onPlayerJoin)

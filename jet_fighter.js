@@ -22,6 +22,7 @@ const CFG = {
 	afterburnerSpeed: 36,
 	turnRate: 0.55, // 1tickで視線方向へ寄せる割合。1 で視線にぴったり合わせる
 	accel: 0.14, // 1tickで目標速度へ寄せる割合
+	spoolUp: 6, // エンジンの吹け上がり。1秒に増やせる速さの上限。小さいほど、ゆっくり加速する
 	brake: 0.22, // しゃがみキーで減速するときの割合
 	maxAltitude: 220, // これより上には上昇できない
 
@@ -402,7 +403,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", firstSlot: 1,
 			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
-			guide: ["搭乗しました。見ている方向へ飛びます。しゃがみで減速・停止、ジャンプで加速切替", "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾。7キーで視点切替"],
+			guide: ["搭乗しました。離陸直後はゆっくり進みます。ジャンプで加速、しゃがみで減速・停止。見ている方向へ飛びます", "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾。7キーで視点切替"],
 		}],
 	},
 	attacker: {
@@ -414,7 +415,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", firstSlot: 1,
 			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
-			guide: ["対地攻撃機に搭乗しました。見ている方向へ飛びます。しゃがみで減速、ジャンプで加速切替", "右クリックで 1:スロットル 2:ガトリング砲 3:対戦車ミサイル 4:フレア 5:脱出 6:クラスター爆弾。7キーで視点切替"],
+			guide: ["対地攻撃機に搭乗しました。離陸直後はゆっくり進みます。ジャンプで加速、しゃがみで減速。見ている方向へ飛びます", "右クリックで 1:スロットル 2:ガトリング砲 3:対戦車ミサイル 4:フレア 5:脱出 6:クラスター爆弾。7キーで視点切替"],
 		}],
 	},
 	transport: {
@@ -1300,7 +1301,7 @@ const startFlying = (jet, now) => {
 	Object.assign(jet, {
 		state: "active",
 		hold: !!waitForCrew, // true の間は離陸せず、乗客を待つ
-		mode: 1,
+		mode: 0, // 離陸した直後は、いちばん遅い HOVER。操縦士がスロットルを上げて加速する
 		speed: 0,
 		roll: 0,
 		lead: [0, 0, 0],
@@ -1324,8 +1325,8 @@ const startFlying = (jet, now) => {
 		flareUntil: 0,
 		missileSide: 1,
 	})
-	startEngine(jet, "rocketEngineLoop", modes[1].engineVol, modes[1].engineRate)
-	setNozzleGlow(jet, 1)
+	startEngine(jet, "rocketEngineLoop", modes[0].engineVol, modes[0].engineRate)
+	setNozzleGlow(jet, 0)
 }
 
 const setView = (m, index) => {
@@ -2136,10 +2137,10 @@ const setMode = (jet, mode, now) => {
 // 乗客を待っていた機体を離陸させる
 const takeOff = (jet, now) => {
 	Object.assign(jet, { hold: false, liftOffAt: now, takeoffUntil: now + 1300, graceUntil: now + 2000 })
-	setMode(jet, 1, now)
+	setMode(jet, 0, now)
 	jet.graceUntil = now + 2000
 	refreshInteraction(jet)
-	crewOf(jet).forEach((m) => say(m.pid, `離陸します（搭乗 ${crewOf(jet).length}/${jet.crew.length}）`))
+	crewOf(jet).forEach((m) => say(m.pid, `離陸します（搭乗 ${crewOf(jet).length}/${jet.crew.length}）。もう一度ジャンプキーで加速します`))
 }
 
 // ジャンプキー : 加速の入り切り。戦車では、見ている方向への自動前進の入り切り
@@ -2379,7 +2380,8 @@ const tickFlight = (jet, now, dt) => {
 
 	jet.braking = api.isPlayerCrouching(pid)
 	const targetSpeed = jet.braking ? 0 : jet.type.modes[jet.mode].speed
-	jet.speed += (targetSpeed - jet.speed) * (jet.braking ? CFG.brake : CFG.accel)
+	const change = (targetSpeed - jet.speed) * (jet.braking ? CFG.brake : CFG.accel)
+	jet.speed += Math.min(change, CFG.spoolUp * dt)
 
 	const feet = api.getPosition(pid)
 	const seen = [feet[0], feet[1] + NECK_HEIGHT, feet[2]]
@@ -2881,7 +2883,8 @@ const airRows = (m, now) => {
 	const mode = modes[jet.mode]
 	const speed = jet.hold ? ["搭乗待ち", "#ffd86b"] : jet.braking ? ["減速中", "#ffd86b"] : [mode.name, mode.color]
 	const rows = [
-		["速度モード  " + speed[0], speed[1]],
+		[`速度  ${Math.round(jet.speed)}  ${speed[0]}`, speed[1]],
+		...(index === 0 && jet.mode === 0 && !jet.hold ? [["加速  ジャンプキー", GOOD]] : []),
 		["高度  " + Math.round(jet.neck[1] - NECK_HEIGHT), "#ffffff"],
 	]
 	if (crew.length > 1) {

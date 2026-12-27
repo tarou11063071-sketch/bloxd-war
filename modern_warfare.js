@@ -1,23 +1,25 @@
 // ============================================================================
-// Bloxd.io World Code : MODERN WARFARE（フロントライン・コンクエスト・チームデスマッチ）
+// Bloxd.io World Code : MODERN WARFARE（フロントライン・拠点占領・チームデスマッチ・司令部攻防戦）
 //
 // 使い方 : World Code（F8）にこのファイルを貼り付け、CFG.admins に自分の名前を入れて保存。
 //          戦場の中心にしたい地面に立ち、チャットで !buildwar here を2回入力すると建築する。
 //          2人以上集まると、ロビーの投票で決まったモードで試合が始まる。
 //          前の版で建てた戦場があるときは、!buildwar を2回入力すると、同じ場所に広い新しい戦場を建て直す。
+//          司令部攻防戦は専用の要塞を使う。!buildwar のあとに !buildhq を2回入力すると建築し、投票で選べるようになる。
 // 兵器   : jet_fighter.js を、このファイルの「下」にまるごと貼り付けると、戦闘機・攻撃機・輸送機・戦車が使える。
 // 選択   : ロビーのNPCか、Bキーのショップで、兵科・モード投票・称号などを選ぶ
 // 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
 //          爆発や採掘で壊れた戦場は自動で直り、試合が終わると全部元どおりになる
 // 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !chat 全体・チームチャットの切替   !warhelp 一覧
-// 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !warstart すぐ開始   !warend 試合を終える
+// 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !buildhq 要塞を建築
+//          !warstart すぐ開始   !warend 試合を終える
 // ============================================================================
 ;(() => {
 // ============================================================================
 // 1. 設定
 // ============================================================================
 const CFG = {
-	mode: "frontline", // だれも投票しなかったときのモード（frontline / conquest / deathmatch）
+	mode: "frontline", // だれも投票しなかったときのモード（frontline / conquest / deathmatch / hq_assault）
 
 	// --- 管理者 ---
 	admins: ["YourName"], // !buildwar などを使えるプレイヤー名
@@ -45,8 +47,20 @@ const CFG = {
 		rallyRespawnSec: 2,
 	},
 
+	// --- 司令部攻防戦（hq_assault）。赤が攻め、青が守り。3つの拠点を順番に攻める ---
+	hqMatchSec: 12 * 60,
+	hqDefenseTickets: 100, // 守り側のチケット。守り側が1人倒れるたびに1減り、0になると守り側は復活できなくなる
+	hqDefenseTicketBonus: 35, // 拠点が1つ落ちるたびに、守り側へ足すチケット
+	hqAttackRespawnSec: 5, // 攻め側は無限に復活できる
+	hqDefenseRespawnSec: 3,
+	hqCaptureRates: [4, 4, 2.5], // 第1・第2・第3拠点のゲージ（%）が、人数差1人につき1秒で進む量
+	hqCaptureMaxLead: 3, // ゲージの速さに数える人数差の上限
+	hqGaugeDecay: 2, // 拠点の中に攻め側がいないとき、ゲージが1秒で戻る量
+	hqCaptureCoins: 30, // 拠点を落としたとき、攻略に参加した人がもらうコイン
+	hqSorties: { red: { tank: 2, attacker: 1, transport: 1 }, blue: { stealth: 2 } }, // 陣営ごとに使える兵器と、同時に出せる数
+
 	// --- 復活 ---
-	respawnSec: 3, // フロントライン以外のモード
+	respawnSec: 3, // 拠点占領とチームデスマッチ
 	spawnShieldSec: 3, // 復活直後の無敵時間。自分から攻撃すると切れる
 
 	// --- 拠点 ---
@@ -126,6 +140,63 @@ const CFG = {
 			motorPool: { x1: -137, x2: -120, z1: -34, z2: -18 },
 			// ブロックを置くことも壊すこともできない範囲。復活する建物、滑走路、車両エリアと出口
 			safe: [{ x1: -139, x2: -122, z1: -12, z2: 12 }, { x1: -139, x2: -103, z1: 35, z2: 51 }, { x1: -139, x2: -113, z1: -36, z2: -14 }],
+		},
+	},
+
+	// --- 司令部攻防戦の要塞（!buildhq で建てる） ---
+	// 西の低地から東の司令部へ、2段の崖を上がっていく。座標は要塞の中心からのずれで、y は足元の地面の高さ
+	hqMap: {
+		offset: [0, 0, 320], // 上の戦場の中心から、要塞の中心までのずれ。戦場と重ならないようにする
+		halfX: 110,
+		halfZ: 50,
+		digDepth: 7,
+		clearHeight: 42,
+		terraces: [{ x: -18, y: 5 }, { x: 36, y: 10 }], // この x から東の地面が、y の高さになる
+		// 攻める順に並べた拠点
+		//   radius 占領できる範囲、height その上下の幅、pole 旗ざおの高さ、npc 補給NPCの位置（旗からのずれ）
+		//   attack, defense その拠点を攻めている間の、攻め側と守り側の復活地点（空なら基地）
+		//   guns 守り側の固定砲台。type は aa 対空砲、at 対戦車砲、mg 重機関銃。face は正面の向き（無ければ西の攻め側）
+		flags: [
+			{
+				id: "1", label: "第1拠点", name: "前哨基地", pos: [-44, 4, -20], radius: 10, height: 8, pole: 8, npc: [5, 0, 7],
+				attack: [], defense: [[14, 7, 21], [17, 7, 11], [17, 7, 17], [10, 7, 24]],
+				guns: [{ type: "at", pos: [-57, 5, -20] }, { type: "mg", pos: [-54, 5, -29] }, { type: "mg", pos: [-54, 5, -11] }, { type: "aa", pos: [-31, 5, -20] }],
+			},
+			{
+				id: "2", label: "第2拠点", name: "防衛要塞", pos: [8, 7, 14], radius: 10, height: 8, pole: 8, npc: [6, 0, -7],
+				attack: [[-48, 4, -30], [-40, 4, -30], [-48, 4, -10], [-40, 4, -10]], defense: [[45, 10, -7], [46, 10, 2], [46, 10, 16], [46, 10, 21]],
+				guns: [{ type: "at", pos: [-4, 10, 3] }, { type: "mg", pos: [-4, 10, 25] }, { type: "mg", pos: [20, 10, 25], face: [0, 0, 1] }, { type: "aa", pos: [20, 10, 3] }],
+			},
+			{
+				id: "3", label: "第3拠点「司令部」", name: "司令部", pos: [62, 12, 0], radius: 10, height: 6, pole: 5, npc: [10, 0, 9],
+				attack: [[0, 7, 9], [0, 7, 19], [4, 7, 22], [4, 7, 7]], defense: [],
+				guns: [{ type: "at", pos: [45, 11, -12] }, { type: "mg", pos: [42, 11, 9] }, { type: "mg", pos: [56, 11, -21] }, { type: "aa", pos: [70, 22, -6] }],
+			},
+		],
+		// 基地。項目の意味は map.base と同じで、無い項目の設備は使えない
+		bases: {
+			red: {
+				front: -84,
+				spawns: [[-103, 0, -4], [-103, 0, 0], [-103, 0, 4], [-100, 0, -4], [-100, 0, 0], [-100, 0, 4]],
+				supplyNpc: [-96, 1, -6],
+				jetNpc: [-101, 1, 27],
+				jetPad: [-98, 0, 35],
+				transportPad: [-81, 0, 35],
+				runway: { x1: -108, x2: -74, z1: 30, z2: 39 },
+				tankNpc: [-101, 0, -16],
+				tankPads: [[-94, 0, -22], [-103, 0, -22], [-98, 0, -30]],
+				motorPool: { x1: -107, x2: -90, z1: -34, z2: -18 },
+				safe: [{ x1: -109, x2: -92, z1: -12, z2: 12 }, { x1: -109, x2: -73, z1: 25, z2: 41 }, { x1: -109, x2: -83, z1: -36, z2: -14 }],
+			},
+			blue: {
+				front: 84,
+				spawns: [[103, 10, -4], [103, 10, 0], [103, 10, 4], [100, 10, -4], [100, 10, 0], [100, 10, 4]],
+				supplyNpc: [96, 11, -6],
+				jetNpc: [101, 11, 27],
+				jetPad: [98, 10, 35],
+				runway: { x1: 74, x2: 108, z1: 30, z2: 39 },
+				safe: [{ x1: 92, x2: 109, z1: -12, z2: 12, y: 10 }, { x1: 73, x2: 109, z1: 25, z2: 41, y: 10 }],
+			},
 		},
 	},
 }
@@ -240,10 +311,7 @@ const DB_FIELDS = { coins: "war_coins", wins: "war_wins", kills: "war_kills", ca
 const DB_CLASS = "war_class"
 const DB_TITLE = "war_title" // いま名乗っている称号
 const DB_TITLES = "war_titles" // コインで解放した称号
-const DB_BUILT = "warBuilt" // 建築が済んだ場所と版
 const DB_ENTITIES = "warEntities"
-const DB_DAMAGE = "warDamage" // まだ直していない場所。World Code を保存し直しても修復を続けるために使う
-const MAP_VERSION = 2 // 戦場の形を変えたら1つ増やす。古い版の戦場では、建て直すまで試合を始めない
 
 // ============================================================================
 // 2. 状態
@@ -254,7 +322,6 @@ const waitingDeploy = new Set() // 復活ボタンを押し、まだ場に出て
 const votes = new Map() // プレイヤーID -> 次の試合で遊びたいモード
 const match = {
 	phase: "lobby", // lobby -> playing -> result -> lobby
-	ready: false, // 戦場が建築済みか
 	startAt: null, // 開始の時刻。人数が足りない間は null
 	endsAt: 0,
 	tickets: { red: 0, blue: 0 },
@@ -263,6 +330,7 @@ const match = {
 	seconds: 0,
 	result: "",
 	rallyUntil: { red: 0, blue: 0 }, // 復活が早くなる時間の終わり
+	banner: { text: "", color: "", until: 0 }, // 画面中央に大きく出す知らせ
 }
 let started = false
 let nextSecondAt = 0
@@ -292,6 +360,7 @@ const callVehicle = (name, ...args) => {
 	const fn = globalThis[name]
 	return typeof fn === "function" ? safe(() => fn(...args)) : undefined
 }
+const isReady = () => FIELDS.war.ready // ロビーのある戦場が建築済みか。無いうちは、ふつうのワールドのまま
 const isFlying = (id) => !!callVehicle("isJetPilot", id) // 航空機の乗員と乗客
 const inVehicle = (id) => !!callVehicle("isInVehicle", id) || isFlying(id) // 戦車も含む
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
@@ -320,25 +389,79 @@ const announce = (text, color, sound) => {
 	}
 }
 
-// --- 座標 ---
-// 戦場の中心。建築済みなら、建てた場所を保存から読み直して使う
-let [OX, OY, OZ] = CFG.map.origin
-const setOrigin = (origin) => {
-	;[OX, OY, OZ] = origin
-	flags.forEach((flag) => (flag.center = standAt(flag.pos)))
+// 知らせを、画面中央の大きな文字でも数秒出す
+const announceBig = (text, color, sound) => {
+	match.banner = { text, color, until: api.now() + 5000 }
+	announce(text, color, sound)
 }
+
+// --- 戦場 ---
+// 青の基地の座標を、赤の基地から左右反対にして作る
+const flipSpot = ([x, y, z]) => [-x, y, z]
+const flipZone = ({ x1, x2, z1, z2 }) => ({ x1: -x2, x2: -x1, z1, z2 })
+const flipBase = (base) => ({
+	front: -base.front,
+	spawns: base.spawns.map(flipSpot),
+	supplyNpc: flipSpot(base.supplyNpc),
+	jetNpc: flipSpot(base.jetNpc),
+	jetPad: flipSpot(base.jetPad),
+	transportPad: flipSpot(base.transportPad),
+	runway: flipZone(base.runway),
+	tankNpc: flipSpot(base.tankNpc),
+	tankPads: base.tankPads.map(flipSpot),
+	motorPool: flipZone(base.motorPool),
+	safe: base.safe.map(flipZone),
+})
+// 戦場は2つ。war はフロントラインなどで使い、上空にロビーがある。hq は司令部攻防戦の要塞
+//   version   形を変えたら1つ増やす。古い版で建てた戦場は、建て直すまで使わない
+//   dbBuilt   建築が済んだ場所と版の記録     dbDamage  まだ直していない場所の記録。World Code を保存し直しても修復を続けるために使う
+//   origin    戦場の中心     place  建てた場所（まだなら null）     ready  使える状態か
+const createField = (info) => ({
+	origin: [0, 0, 0], place: null, ready: false,
+	damagedTiles: new Set(), // 試合の間に変わったことのある区画の番号
+	savedDamage: "", damageSavedAt: 0,
+	flags: info.map.flags.map((f) => ({
+		...f,
+		label: f.label || "拠点" + f.id,
+		pole: f.pole || 8, // 旗ざおの高さ
+		npcPos: f.pos.map((v, i) => v + (f.npc || info.map.flagNpc)[i]),
+		center: f.pos, // 占領範囲の中心（ワールドの座標）
+		progress: 0, // -100（青が占領）から +100（赤が占領）
+		owner: null,
+		inside: { red: [], blue: [] },
+		painted: "", // いま旗に塗ってある羊毛
+	})),
+	safe: [...info.bases.red.safe, ...info.bases.blue.safe],
+	guns: info.map.flags.flatMap((f) => (f.guns || []).map((gun) => gun.pos)),
+	...info,
+})
+const FIELDS = {
+	war: createField({
+		key: "war", name: "戦場", command: "!buildwar", version: 2, dbBuilt: "warBuilt", dbDamage: "warDamage", map: CFG.map,
+		bases: { red: CFG.map.base, blue: flipBase(CFG.map.base) }, createPlan: () => createPlan(),
+	}),
+	hq: createField({
+		key: "hq", name: "要塞", command: "!buildhq", version: 1, dbBuilt: "hqBuilt", dbDamage: "hqDamage", map: CFG.hqMap,
+		bases: CFG.hqMap.bases, createPlan: () => createHqPlan(),
+	}),
+}
+let field = FIELDS.war // いま使っている戦場。司令部攻防戦の間だけ hq になる
+const baseOf = (team) => field.bases[team]
 // 人が立つ位置。ずれの y は「地面の上に立つ高さ」を 0 とし、ブロックの真ん中に合わせる
-const standAt = ([x, y, z]) => [OX + x + 0.5, OY + y + 1, OZ + z + 0.5]
-const toLocal = ([x, y, z]) => [x - OX - 0.5, y - OY - 1, z - OZ - 0.5]
-// 赤の基地の座標を、青なら左右反対にする
-const forTeam = (team, [x, y, z]) => [x * TEAMS[team].side, y, z]
-const lobbySpawn = () => standAt([0, CFG.map.lobby.y, 2])
-const isBelowField = (pos) => pos[1] < OY - CFG.map.digDepth - 1
+const standIn = ({ origin }, [x, y, z]) => [origin[0] + x + 0.5, origin[1] + y + 1, origin[2] + z + 0.5]
+const standAt = (spot) => standIn(field, spot)
+const toLocal = (pos) => pos.map((v, i) => v - field.origin[i] - (i === 1 ? 1 : 0.5))
+const setOrigin = (target, origin) => {
+	target.origin = origin.slice()
+	target.flags.forEach((flag) => (flag.center = standIn(target, flag.pos)))
+}
+const lobbySpawn = () => standIn(FIELDS.war, [0, CFG.map.lobby.y, 2])
+const isBelowField = (pos) => pos[1] < field.origin[1] - field.map.digDepth - 1
 const inBattlefield = (pos, margin) => {
 	const [x, , z] = toLocal(pos)
-	return Math.abs(x) <= CFG.map.halfX + 0.5 + margin && Math.abs(z) <= CFG.map.halfZ + 0.5 + margin && !isBelowField(pos)
+	return Math.abs(x) <= field.map.halfX + 0.5 + margin && Math.abs(z) <= field.map.halfZ + 0.5 + margin && !isBelowField(pos)
 }
-const inBase = (team, pos) => toLocal(pos)[0] * TEAMS[team].side <= CFG.map.base.front
+const inBase = (team, pos) => (toLocal(pos)[0] - baseOf(team).front) * TEAMS[team].side <= 0
 
 // ============================================================================
 // 4. プレイヤーの成績（保存と読み込み）
@@ -365,11 +488,12 @@ const loadProfile = (id) => {
 		chatPicked: "all", // チャット欄で選んでいるチャンネル（all / team）
 		chatForced: null, // !chat で切り替えたチャンネル
 		outSince: null,
+		dead: false, // 倒れたことを数え終わり、まだ復活していない
 		dirty: false,
 		shown: {}, // 画面に最後に送った内容。変わったときだけ送る
 	}
-	for (const [field, key] of Object.entries(DB_FIELDS)) {
-		profile[field] = number(key)
+	for (const [stat, key] of Object.entries(DB_FIELDS)) {
+		profile[stat] = number(key)
 	}
 	profiles.set(id, profile)
 	return profile
@@ -382,8 +506,8 @@ const saveProfile = (id) => {
 	}
 	profile.dirty = false
 	safe(() => {
-		for (const [field, key] of Object.entries(DB_FIELDS)) {
-			api.setPlayerDbValue(id, key, profile[field])
+		for (const [stat, key] of Object.entries(DB_FIELDS)) {
+			api.setPlayerDbValue(id, key, profile[stat])
 		}
 		api.setPlayerDbValue(id, DB_CLASS, profile.classId)
 		api.setPlayerDbValue(id, DB_TITLE, profile.title)
@@ -393,8 +517,8 @@ const saveProfile = (id) => {
 const saveAll = () => [...profiles.keys()].forEach(saveProfile)
 const addStats = (id, changes) => {
 	const profile = profileOf(id)
-	for (const [field, amount] of Object.entries(changes)) {
-		profile[field] += amount
+	for (const [stat, amount] of Object.entries(changes)) {
+		profile[stat] += amount
 	}
 	profile.dirty = true
 }
@@ -434,7 +558,7 @@ const updateNameTag = (id) =>
 			backgroundColor: team.tagColor,
 			content: [styled(`[${team.short}] ${api.getEntityName(id)}`, team.color)],
 			subtitle: [styled(name, color), styled("  " + CLASSES[classId].name, "#e8e8e8")],
-		} : match.ready ? {
+		} : isReady() ? {
 			backgroundColor: "rgba(24, 28, 34, 0.75)",
 			content: [styled(api.getEntityName(id), "#ffffff")],
 			subtitle: [styled(name, color)],
@@ -603,7 +727,7 @@ const healEffect = (pos) =>
 // --- 補給NPC の買い物 ---
 const nearSupplyNpc = (id) => {
 	const pos = api.getPosition(id)
-	return npcs.some((npc) => npc.action === "supply" && canUseSupply(npc, teamOf[id]) && flatDistance(standAt(npc.pos), pos) <= CFG.supplyRange)
+	return npcs.some((npc) => npc.action === "supply" && npc.field === field && canUseSupply(npc, teamOf[id]) && flatDistance(standAt(npc.pos), pos) <= CFG.supplyRange)
 }
 // 自陣のNPCと、自チームが占領している拠点のNPCだけが使える
 const canUseSupply = (npc, team) => (npc.flag ? mode.uses(npc.flag) && npc.flag.owner === team : npc.team === team)
@@ -614,7 +738,7 @@ const buySupply = (id, key) => {
 		say(id, text, color)
 		safe(() => api.sendOverShopInfo(id, text))
 	}
-	if (!playing() || !teamOf[id] || !api.isAlive(id)) {
+	if (!playing() || !teamOf[id] || !api.isAlive(id) || spectators.has(id)) {
 		tell("物資は、試合中に補給NPCのそばで買えます", "#ffcf6b")
 	} else if (inVehicle(id)) {
 		tell("乗り物から降りてから買ってください", "#ffcf6b")
@@ -714,33 +838,39 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 // ============================================================================
 // 7. ゲームモード
 // ============================================================================
-// どのモードも createMode で作り、MODES に足すと投票に出る。
+// 旗を取り合うモードは createMode で、司令部攻防戦は createHqMode で作る。MODES に足すと投票に出る。
 //   name, icon, desc   投票画面の表示      goal, guide   開始時の全体の案内と、本人への案内
 //   tickets            最初のチケット      flagIds       使う拠点（空なら、倒した数だけで勝負する）
 //   bleed, bleedSec    持っている拠点の数 -> bleedSec 秒ごとに減らす相手のチケット
 //   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
 //   flagSpawn          true なら、占領した拠点から復活する。false なら、自陣寄りの前哨地点から復活する
-const flags = CFG.map.flags.map((f) => ({
-	...f,
-	center: standAt(f.pos), // 占領範囲の中心
-	progress: 0, // -100（青が占領）から +100（赤が占領）
-	owner: null,
-	inside: { red: [], blue: [] },
-	painted: "", // いま旗に塗ってある羊毛
-}))
-const FLAG_POLE = 8 // 旗ざおの高さ
+//   field              使う戦場。どちらのモードも、下の関数を同じ名前で持つ
+//     uses, start, leave, second, onCapture, onKill, onDeath, respawnSec, winner, spawnPoint, startPoint, target, topText
+//     rows 乗り物に乗っている間も出す試合の状況   hudLines ふだんの右側の表示   score 結果の1行
+const { flags } = FIELDS.war
 
 const createMode = (info) => {
 	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: CFG.bleedSec, flagSpawn: false, respawnSec: CFG.respawnSec, rally: false }, info)
 	const { flagIds, bleed, bleedSec, flagSpawn, respawnSec, rally } = settings
 	const used = flags.filter((f) => flagIds.includes(f.id))
 	const held = (team) => used.filter((f) => f.owner === team).length
+	// 拠点の持ち主を並べた1行
+	const status = () => {
+		if (used.length === 0) {
+			return [styled("敵を倒してチケットを減らす", NEUTRAL.color)]
+		}
+		return used.map((f, i) => {
+			const side = TEAMS[f.owner] || NEUTRAL
+			return styled(`${i ? " " : ""}[${f.id}:${side.short}]`, side.color)
+		})
+	}
 	const clear = () => {
 		flags.forEach((f) => Object.assign(f, { progress: 0, owner: null, inside: { red: [], blue: [] } }))
 		match.rallyUntil = { red: 0, blue: 0 }
 	}
 	return {
 		...info,
+		field: "war",
 		uses: (flag) => used.includes(flag),
 		start: clear,
 		leave: clear,
@@ -764,6 +894,7 @@ const createMode = (info) => {
 		onKill(attacker, victim) {
 			loseTickets(teamOf[victim], CFG.killTickets)
 		},
+		onDeath: () => undefined,
 		// 勝ったチーム。まだ決まらなければ null
 		winner(timeUp) {
 			const { red, blue } = match.tickets
@@ -777,16 +908,22 @@ const createMode = (info) => {
 			const { spawn } = profileOf(id)
 			return spawn === "base" ? null : flagSpawn ? flagSpawnPoint(teamOf[id], spawn, used) : outpostSpawnPoint(teamOf[id])
 		},
-		// 右側の表示に出す1行
-		status() {
-			if (used.length === 0) {
-				return [styled("敵を倒してチケットを減らす", NEUTRAL.color)]
-			}
-			return used.map((f, i) => {
-				const side = TEAMS[f.owner] || NEUTRAL
-				return styled(`${i ? " " : ""}[${f.id}:${side.short}]`, side.color)
-			})
+		startPoint: (id) => baseSpawn(teamOf[id]), // 試合の始まりは、いつも基地から
+		rows: () => [
+			[`チケット  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
+			[status().map((part) => part.str).join(""), "#ffffff"],
+		],
+		hudLines(id, now) {
+			const { red, blue } = match.tickets
+			const rallyLeft = Math.ceil((match.rallyUntil[teamOf[id]] - now) / 1000)
+			return [
+				styled("赤 ", TEAMS.red.color), styled(String(red), TEAMS.red.color), styled("  対  ", "#ffffff"), hudLine(`青 ${blue}`, TEAMS.blue.color),
+				...status(), hudLine(""),
+				hudLine(`${TEAMS[teamOf[id]].name}  ${CLASSES[profileOf(id).classId].name}`, TEAMS[teamOf[id]].color),
+				...(rallyLeft > 0 ? [hudLine(`ラリー中  残り${rallyLeft}秒`, "#8fe388")] : []),
+			]
 		},
+		score: () => `残りチケット 赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`,
 		// 方向矢印の目標。無ければ null
 		target(id) {
 			const pos = api.getPosition(id)
@@ -808,14 +945,16 @@ const createMode = (info) => {
 			const percent = Math.abs(Math.round(flag.progress))
 			const side = flag.progress > 0 ? TEAMS.red : flag.progress < 0 ? TEAMS.blue : NEUTRAL
 			const state = flag.owner === teamOf[id] && percent === 100 && enemy === 0 ? "確保済み" : mine === enemy ? "交戦中" : mine > enemy ? "占領中" : "敵が占領中"
-			const bars = Math.round(percent / 10)
-			return [
-				styled(`拠点${flag.id} ${state} `, "#ffffff"),
-				styled(`[${"|".repeat(bars)}${".".repeat(10 - bars)}] ${percent}%`, side.color),
-			]
+			return [styled(`拠点${flag.id} ${state} `, "#ffffff"), styled(gauge(percent, 10), side.color)]
 		},
 	}
 }
+// ゲージを length 個の印で表す
+const gauge = (percent, length) => {
+	const bars = Math.floor((percent / 100) * length + 0.5)
+	return `[${"|".repeat(bars)}${".".repeat(length - bars)}] ${Math.floor(percent)}%`
+}
+const hudLine = (str, color) => styled(str + "\n", color || "#ffffff")
 const flagSpawnPoint = (team, choice, used) => {
 	// 敵が踏み込んでいる拠点には出さない
 	const usable = used.filter((f) => f.owner === team && f.inside[enemyOf(team)].length === 0)
@@ -847,6 +986,136 @@ const outpostSpawnPoint = (team) => {
 	return danger ? null : openSpot(standAt(pick(outpost.spawns[team])))
 }
 
+// --- 司令部攻防戦 ---
+// 攻め側（赤）が、3つの拠点を順番に落としていく。守り側（青）はチケットが尽きると復活できない
+const createHqMode = (info) => {
+	const points = FIELDS.hq.flags
+	const roles = { red: "攻め側", blue: "守り側" }
+	const state = { stage: 0, progress: 0, inside: { red: [], blue: [] }, helpers: new Map() } // helpers は、ゲージを進めた秒数
+	const point = () => points[Math.min(state.stage, points.length - 1)]
+	const setStage = (stage) => {
+		Object.assign(state, { stage, progress: 0, inside: { red: [], blue: [] }, helpers: new Map() })
+		const guns = stage < points.length ? points[stage].guns : []
+		callVehicle("setWarTurrets", "blue", guns.map(({ type, pos, face }) => ({ type, pos: standAt(pos), dir: face || facingEnemy("blue") })))
+	}
+	// いま攻めている拠点に合わせた復活地点。基地から出すなら null
+	const spawnPoint = (id) => {
+		const team = teamOf[id]
+		const spots = profileOf(id).spawn === "base" ? [] : point()[team === "red" ? "attack" : "defense"]
+		return spots.length > 0 ? safestSpot(team, spots) : null
+	}
+	const rows = (id) => [
+		[`目標：${point().label} ${gauge(state.progress, 8)}`, "#ffb36b"],
+		[`守り側の残りチケット  ${match.tickets.blue}`, match.tickets.blue > 20 ? TEAMS.blue.color : "#ff8f8f"],
+		[teamOf[id] === "red" ? "陣営  攻め（無限復活）" : "陣営  守り", TEAMS[teamOf[id]].color],
+	]
+	const reward = (inside) => {
+		for (const id of api.getPlayerIds()) {
+			// 落とした瞬間に中にいた人と、3秒以上ゲージを進めた人
+			if (teamOf[id] === "red" && (inside.includes(id) || (state.helpers.get(id) || 0) >= 3)) {
+				addStats(id, { captures: 1, roundCaptures: 1, coins: CFG.hqCaptureCoins })
+				say(id, `${point().label}の攻略に参加しました。コイン +${CFG.hqCaptureCoins}`, "#ffd27a")
+			}
+		}
+	}
+	const capture = (inside, now) => {
+		const fallen = point()
+		reward(inside)
+		fallen.owner = "red"
+		paintFlag(fallen)
+		setStage(state.stage + 1)
+		if (state.stage >= points.length) {
+			announceBig(`${fallen.label}が陥落！ 攻め側がすべての拠点を落とした！`, "#ffb36b", "trumpetFlare")
+			return
+		}
+		loseTickets("blue", -CFG.hqDefenseTicketBonus)
+		announceBig(`${fallen.label}が陥落！ 次の目標は${point().label}！ 守り側チケット +${CFG.hqDefenseTicketBonus}`, "#ffb36b", "trumpetFlare")
+		teamMembers("red").forEach((id) => say(id, `これからは${fallen.label}から復活します。${point().label}を攻めましょう`, TEAMS.red.color))
+		teamMembers("blue").forEach((id) => say(id, `復活地点が${point().label}の奥へ下がり、固定砲台も${point().label}に移りました。前線に残って、背後から攻めてもかまいません`, TEAMS.blue.color))
+		reviveSpectators(now)
+	}
+	return {
+		...info,
+		field: "hq",
+		matchSec: CFG.hqMatchSec,
+		sorties: CFG.hqSorties,
+		roles,
+		// 補給NPCを出しておく拠点。攻めている拠点と、その前後だけにして、メッシュを節約する
+		uses: (flag) => Math.abs(points.indexOf(flag) - state.stage) <= 1,
+		start() {
+			points.forEach((f) => (f.owner = "blue"))
+			match.tickets = { red: 0, blue: CFG.hqDefenseTickets }
+			setStage(0)
+		},
+		leave: () => removeGuns(),
+		second() {
+			const inside = playersIn(point())
+			state.inside = inside
+			const lead = Math.min(inside.red.length - inside.blue.length, CFG.hqCaptureMaxLead)
+			if (lead > 0) {
+				state.progress = Math.min(100, state.progress + CFG.hqCaptureRates[state.stage] * lead)
+				inside.red.forEach((id) => state.helpers.set(id, (state.helpers.get(id) || 0) + 1))
+			} else if (inside.red.length === 0) {
+				state.progress = Math.max(0, state.progress - CFG.hqGaugeDecay)
+			}
+			if (state.progress >= 100) {
+				capture(inside.red, api.now())
+			}
+		},
+		onCapture: () => undefined,
+		onKill: () => undefined,
+		onDeath(id) {
+			if (teamOf[id] !== "blue" || match.tickets.blue === 0) {
+				return
+			}
+			loseTickets("blue", 1)
+			if (match.tickets.blue === 0) {
+				announceBig("守り側のチケットが尽きた！ 守り側はもう復活できない", "#ffb36b", "lowDrum1")
+			}
+		},
+		canRespawn: (id) => teamOf[id] !== "blue" || match.tickets.blue > 0,
+		joinTeam: (team) => (match.tickets.blue > 0 ? team : "red"), // チケットが尽きたあとに来た人は、攻め側に入れる
+		respawnSec: (team) => (team === "red" ? CFG.hqAttackRespawnSec : CFG.hqDefenseRespawnSec),
+		winner(timeUp) {
+			if (state.stage >= points.length) {
+				return "red"
+			}
+			// 復活待ちの人がいても、チケットが無ければもう出てこられない
+			if (match.hadPlayers.blue && match.tickets.blue <= 0 && !teamMembers("blue").some(isFighting)) {
+				return "red"
+			}
+			return timeUp ? "blue" : null
+		},
+		spawnPoint,
+		startPoint: (id) => spawnPoint(id) || baseSpawn(teamOf[id]),
+		target() {
+			const { center, label, pole } = point()
+			return { pos: [center[0], center[1] + pole / 2, center[2]], text: label, color: "#ffb36b" }
+		},
+		topText(id) {
+			const { red, blue } = state.inside
+			if (!red.includes(id) && !blue.includes(id)) {
+				return ""
+			}
+			const word = red.length > blue.length ? "攻略中" : red.length === 0 ? "守り側が確保" : "攻防中"
+			return [styled(`${point().label} ${word} `, "#ffffff"), styled(gauge(state.progress, 10), "#ffb36b")]
+		},
+		rows,
+		hudLines: (id) => [...rows(id).map(([text, color]) => hudLine(text, color)), hudLine(`兵科  ${CLASSES[profileOf(id).classId].name}`)],
+		score: () => `落ちた拠点 ${state.stage} / ${points.length}   守り側の残りチケット ${match.tickets.blue}`,
+	}
+}
+// 候補のうち、近くに敵がいない所をでたらめに選ぶ。どこにも敵がいれば、いちばん離れた所にする
+const safestSpot = (team, spots) => {
+	const enemies = teamMembers(enemyOf(team)).filter(isFighting).map((id) => api.getPosition(id))
+	const choices = spots.map((spot) => {
+		const pos = standAt(spot)
+		return { pos, gap: Math.min(1000, ...enemies.map((enemy) => flatDistance(enemy, pos))) }
+	})
+	const calm = choices.filter(({ gap }) => gap > 14)
+	return openSpot(calm.length > 0 ? pick(calm).pos : choices.reduce((a, b) => (b.gap > a.gap ? b : a)).pos)
+}
+
 const MODES = {
 	frontline: createMode({
 		name: "フロントライン", icon: "fa-solid fa-crown", tickets: CFG.frontline.tickets, flagIds: ["A", "B", "C"],
@@ -856,7 +1125,7 @@ const MODES = {
 		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります",
 	}),
 	conquest: createMode({
-		name: "コンクエスト", icon: "fa-solid fa-flag", tickets: CFG.initialTickets, flagIds: ["A", "B", "C"], bleed: CFG.bleedByFlags, flagSpawn: true,
+		name: "拠点占領", icon: "fa-solid fa-flag", tickets: CFG.initialTickets, flagIds: ["A", "B", "C"], bleed: CFG.bleedByFlags, flagSpawn: true,
 		desc: "拠点の過半数を持つか、敵を倒して、相手のチケットを減らす",
 		goal: "拠点を占領して相手のチケットを0にしよう",
 		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう",
@@ -867,17 +1136,31 @@ const MODES = {
 		goal: `先に${CFG.deathmatchTickets}人倒そう`,
 		guide: "敵を倒すと、相手のチケットが減ります",
 	}),
+	hq_assault: createHqMode({
+		name: "司令部攻防戦", icon: "fa-solid fa-chess-rook", tickets: 0,
+		desc: "赤が攻め、青が守る。攻め側は無限に復活でき、3つの拠点を順番に落とせば勝ち。守り側はチケットが尽きる前に、時間まで守り切れば勝ち",
+		goal: "赤は3つの拠点を順番に落とせ。青は司令部を守り切れ",
+		guide: { red: "矢印の拠点に味方と踏み込み、守り側より多い人数でゲージを100%にしましょう。何度でも復活できます", blue: "矢印の拠点を守りましょう。固定砲台は右クリックで使えます。1人倒れるたびにチケットが1減ります" },
+	}),
 }
-let mode = MODES[CFG.mode] || MODES.frontline
+// 戦場が建築済みで、いま選べるモードか
+const isModeOpen = (key) => FIELDS[MODES[key].field].ready
+const defaultMode = () => (has(MODES, CFG.mode) && isModeOpen(CFG.mode) ? MODES[CFG.mode] : MODES.frontline)
+let mode = MODES.frontline
 
 // --- モード投票 ---
 const voteCount = (key) => [...votes.values()].filter((vote) => vote === key).length
 const showVotes = () => {
 	for (const [key, info] of Object.entries(MODES)) {
-		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${info.desc}（いま${voteCount(key)}票）` }))
+		const state = isModeOpen(key) || !isReady() ? `いま${voteCount(key)}票` : "まだ選べません。管理者が !buildhq で要塞を建築すると遊べます"
+		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${info.desc}（${state}）` }))
 	}
 }
 const castVote = (id, key) => {
+	if (isReady() && !isModeOpen(key)) {
+		say(id, `${MODES[key].name}の戦場がまだありません。管理者が ${FIELDS[MODES[key].field].command} で建築すると選べます`, "#ffcf6b")
+		return
+	}
 	if (votes.get(id) === key) {
 		return
 	}
@@ -893,8 +1176,9 @@ const castVote = (id, key) => {
 }
 // 票のいちばん多いモード。同じ票数なら抽選、だれも投票していなければ CFG.mode
 const takeVoteResult = () => {
-	const most = Math.max(...Object.keys(MODES).map(voteCount))
-	const winner = most > 0 ? MODES[pick(Object.keys(MODES).filter((key) => voteCount(key) === most))] : MODES[CFG.mode] || MODES.frontline
+	const open = Object.keys(MODES).filter(isModeOpen)
+	const most = Math.max(...open.map(voteCount))
+	const winner = most > 0 ? MODES[pick(open.filter((key) => voteCount(key) === most))] : defaultMode()
 	votes.clear()
 	showVotes()
 	api.getPlayerIds().forEach((id) => markShopChoice(id, SHOP_VOTE, MODES, null, "投票"))
@@ -905,17 +1189,22 @@ const loseTickets = (team, amount) => {
 	match.tickets[team] = Math.max(0, match.tickets[team] - amount)
 }
 
-const updateFlag = (flag) => {
+// 拠点の範囲の中にいる人。空を飛んでいる人は数えない
+const playersIn = ({ center, radius, height }) => {
 	const inside = { red: [], blue: [] }
 	for (const id of api.getPlayerIds()) {
-		if (!teamOf[id] || !api.isAlive(id) || waitingDeploy.has(id) || isFlying(id)) {
+		if (!teamOf[id] || !api.isAlive(id) || waitingDeploy.has(id) || spectators.has(id) || isFlying(id)) {
 			continue
 		}
 		const pos = api.getPosition(id)
-		if (flatDistance(pos, flag.center) <= flag.radius && Math.abs(pos[1] - flag.center[1]) <= CFG.captureHeight) {
+		if (flatDistance(pos, center) <= radius && Math.abs(pos[1] - center[1]) <= (height || CFG.captureHeight)) {
 			inside[teamOf[id]].push(id)
 		}
 	}
+	return inside
+}
+const updateFlag = (flag) => {
+	const inside = playersIn(flag)
 	flag.inside = inside
 	flag.progress = clamp(flag.progress + (inside.red.length - inside.blue.length) * CFG.captureRate, -100, 100)
 
@@ -946,11 +1235,12 @@ const updateFlag = (flag) => {
 // 旗と台座の色を、持ち主に合わせて塗り替える。まだ読み込まれていない場所なら、次の秒にやり直す
 const paintFlag = (flag) => {
 	const { wool } = TEAMS[flag.owner] || NEUTRAL
-	const [x, y, z] = [OX + flag.pos[0], OY + flag.pos[1], OZ + flag.pos[2]]
-	if (flag.painted === wool || !api.isBlockInLoadedChunk(x, y, z) || !api.isBlockInLoadedChunk(x + 4, y + FLAG_POLE, z)) {
+	const { pole } = flag
+	const [x, y, z] = flag.pos.map((v, i) => v + field.origin[i])
+	if (flag.painted === wool || !api.isBlockInLoadedChunk(x, y, z) || !api.isBlockInLoadedChunk(x + 4, y + pole, z)) {
 		return
 	}
-	api.setBlockRect([x + 1, y + FLAG_POLE - 2, z], [x + 4, y + FLAG_POLE, z], wool)
+	api.setBlockRect([x + 1, y + pole - 2, z], [x + 4, y + pole, z], wool)
 	for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
 		api.setBlock(x + dx, y + 1, z + dz, wool)
 	}
@@ -971,19 +1261,94 @@ const moveTo = (id, pos, facing) => {
 		safe(() => api.setCameraDirection(id, facing))
 	}
 }
-const baseSpawn = (team) => standAt(forTeam(team, pick(CFG.map.base.spawns)))
+const baseSpawn = (team) => standAt(pick(baseOf(team).spawns))
+const spawnFor = (id) => mode.spawnPoint(id) || baseSpawn(teamOf[id])
+const sideName = (team) => (mode.roles ? `${mode.roles[team]}（${TEAMS[team].name}）` : TEAMS[team].name)
 const facingEnemy = (team) => [TEAMS[team].side, 0, 0]
+
+// --- 観戦（司令部攻防戦で、守り側のチケットが尽きたあと） ---
+// 体は見えなくして戦場の上空に浮かせ、カメラだけを生き残っている味方に付ける
+const spectators = new Map() // プレイヤーID -> { target 見ている味方, ready 準備が済んだか }
+// 場に出ている（または、復活を認められて出る途中の）人か
+const isFighting = (id) => !spectators.has(id) && (api.isAlive(id) || waitingDeploy.has(id))
+const spectateSpot = (target) => {
+	const pos = target ? api.getPosition(target) : standAt([0, 0, 0])
+	return [pos[0], field.origin[1] + field.map.clearHeight - 2, pos[2]]
+}
+const startSpectating = (id) => {
+	waitingDeploy.delete(id)
+	spectators.set(id, { target: null, ready: false })
+	say(id, "守り側のチケットが無いため、観戦に移ります。拠点が落ちてチケットが回復すると、また出撃できます", "#ffcf6b")
+	return spectateSpot(null)
+}
+const updateSpectator = (id) => {
+	const state = spectators.get(id)
+	if (!api.isAlive(id)) {
+		return
+	}
+	if (!state.ready) {
+		state.ready = true
+		api.setClientOptions(id, { invincible: true, gravityMultiplier: 0 })
+		api.setTargetedPlayerSettingForEveryone(id, "opacity", 0, true)
+	}
+	const living = teamMembers(teamOf[id]).filter((other) => other !== id && isFighting(other) && api.isAlive(other))
+	const target = living.includes(state.target) ? state.target : living[0] || null
+	if (target !== state.target) {
+		state.target = target
+		api.setClientOption(id, "spectatingPlayer", target)
+	}
+	const [x, y, z] = spectateSpot(target) // 近くの景色しか読み込まれないので、味方の真上に付いていく
+	api.setPosition(id, x, y, z)
+	api.setVelocity(id, 0, 0, 0)
+}
+const resetSpectatorView = (id) =>
+	safe(() => {
+		api.setClientOption(id, "spectatingPlayer", null)
+		api.setClientOptionToDefault(id, "gravityMultiplier")
+		api.setTargetedPlayerSettingForEveryone(id, "opacity", 1, true)
+	})
+const stopSpectating = (id) => {
+	if (spectators.delete(id)) {
+		resetSpectatorView(id)
+	}
+}
+// 守り側のチケットが回復したので、観戦していた人を復活させる
+const reviveSpectators = (now) => {
+	for (const id of [...spectators.keys()]) {
+		stopSpectating(id)
+		if (api.isAlive(id)) {
+			safe(() => {
+				moveTo(id, spawnFor(id))
+				api.setHealth(id, api.getClientOption(id, "maxHealth") || 100)
+				deploy(id, now)
+			})
+		} else {
+			waitingDeploy.add(id)
+			safe(() => api.forceRespawn(id, spawnFor(id)))
+		}
+		say(id, "チケットが回復したので、復活しました", "#8fe388")
+	}
+}
+// 倒れた人を1回だけ数える。倒れた合図が届かなかったときは、復活の合図で数える
+const noteDeath = (id) => {
+	const profile = profileOf(id)
+	if (playing() && teamOf[id] && !spectators.has(id) && !profile.dead) {
+		profile.dead = true
+		mode.onDeath(id)
+	}
+}
 
 const enterLobby = (id) => {
 	callVehicle("dismissJet", id)
+	stopSpectating(id)
 	waitingDeploy.delete(id)
 	setTeam(id, null)
 	disarm(id)
 	const profile = profileOf(id)
-	Object.assign(profile, { shieldUntil: 0, outSince: null, stash: {}, keepNames: new Set() })
+	Object.assign(profile, { shieldUntil: 0, outSince: null, dead: false, stash: {}, keepNames: new Set() })
 	api.setClientOption(id, "invincible", true)
 	safe(() => api.removeEffect(id, "出撃シールド"))
-	if (match.ready) {
+	if (isReady()) {
 		moveTo(id, lobbySpawn(), [0, 0, -1])
 	}
 	safe(() => api.setHealth(id, api.getClientOption(id, "maxHealth") || 100))
@@ -995,6 +1360,7 @@ const deploy = (id, now) => {
 	waitingDeploy.delete(id)
 	equip(id)
 	profile.outSince = null
+	profile.dead = false
 	profile.shieldUntil = now + CFG.spawnShieldSec * 1000
 	api.setClientOption(id, "invincible", true)
 	safe(() => api.applyEffect(id, "出撃シールド", CFG.spawnShieldSec * 1000, { icon: "HealthShield", displayName: "出撃シールド" }))
@@ -1011,50 +1377,56 @@ const endShield = (id) => {
 const joinMatch = (id, team, now) => {
 	Object.assign(profileOf(id), { roundKills: 0, roundCaptures: 0 })
 	setTeam(id, team)
-	moveTo(id, baseSpawn(team))
+	moveTo(id, mode.startPoint(id))
 	if (api.isAlive(id)) {
 		api.setHealth(id, api.getClientOption(id, "maxHealth") || 100)
 		deploy(id, now)
 	} else {
 		waitingDeploy.add(id)
 	}
-	say(id, `あなたは${TEAMS[team].name}です。${mode.guide}`, TEAMS[team].color)
+	say(id, `あなたは${sideName(team)}です。${mode.guide[team] || mode.guide}`, TEAMS[team].color)
 	say(id, "チャット欄のボタンか !chat で、全体チャットとチームチャットを切り替えられます")
 }
 
 const startMatch = (now) => {
 	mode = takeVoteResult()
+	field = FIELDS[mode.field]
 	Object.assign(match, {
-		phase: "playing", startAt: null, endsAt: now + CFG.matchSec * 1000, seconds: 0, emptySince: null,
+		phase: "playing", startAt: null, endsAt: now + (mode.matchSec || CFG.matchSec) * 1000, seconds: 0, emptySince: null,
 		tickets: { red: mode.tickets, blue: mode.tickets }, hadPlayers: { red: false, blue: false },
 	})
 	repairStage()
 	resetSorties()
+	removeGuns()
 	mode.start()
 	const first = Math.random() < 0.5 ? 0 : 1
 	shuffled(api.getPlayerIds()).forEach((id, i) => safe(() => joinMatch(id, (i + first) % 2 ? "blue" : "red", now)))
 	announce(`${mode.name} 開始！ ${mode.goal}`, "#ffd27a", "trumpetFlare")
 }
 
+// 固定砲台を、使っている人を降ろして全部消す。次のモードへ残さない
+const removeGuns = () => callVehicle("setWarTurrets", "blue", [])
 const endMatch = (winner, now) => {
 	Object.assign(match, { phase: "result", endsAt: now + CFG.resultSec * 1000 })
-	match.result = winner === "draw" ? "引き分け" : TEAMS[winner].name + "の勝利"
+	match.result = winner === "draw" ? "引き分け" : sideName(winner) + "の勝利"
 	for (const id of api.getPlayerIds()) {
 		if (!teamOf[id]) {
 			continue
 		}
 		safe(() => {
 			callVehicle("dismissJet", id)
+			stopSpectating(id)
 			endShield(id)
 			api.setClientOption(id, "invincible", true)
 			const won = teamOf[id] === winner
 			addStats(id, { coins: won ? CFG.coins.win : CFG.coins.join, wins: won ? 1 : 0 })
 		})
 	}
+	removeGuns()
 	repairStage()
 	saveAll()
 	announce(match.result, winner === "draw" ? NEUTRAL.color : TEAMS[winner].color, "levelup")
-	api.broadcastMessage(`残りチケット 赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, { color: "#d8e4ee" })
+	api.broadcastMessage(mode.score(), { color: "#d8e4ee" })
 	const best = api.getPlayerIds().filter((id) => teamOf[id])
 		.map((id) => ({ name: api.getEntityName(id), ...profileOf(id) }))
 		.sort((a, b) => b.roundKills + b.roundCaptures * 2 - a.roundKills - a.roundCaptures * 2).slice(0, 3)
@@ -1067,13 +1439,14 @@ const returnToLobby = () => {
 	callVehicle("clearVehicles") // 途中で抜けた人が残した戦車も片付ける
 	resetSorties()
 	repairStage()
+	field = FIELDS.war // ロビーは、いつもこちらの上空にある
 	for (const id of api.getPlayerIds()) {
 		safe(() => enterLobby(id))
 	}
 }
 
 const updateLobby = (now) => {
-	if (!match.ready || builder.running) {
+	if (!isReady() || builder.running) {
 		match.startAt = null
 		return
 	}
@@ -1093,7 +1466,9 @@ const updateMatch = (now) => {
 	match.seconds++
 	mode.second()
 	for (const id of api.getPlayerIds()) {
-		if (teamOf[id]) {
+		if (spectators.has(id)) {
+			safe(() => updateSpectator(id))
+		} else if (teamOf[id]) {
 			safe(() => checkArea(id, now))
 			Object.values(desks).forEach((desk) => desk.second(id, now))
 			safe(() => restoreSkillItem(id))
@@ -1132,7 +1507,7 @@ const checkArea = (id, now) => {
 		return
 	}
 	callVehicle("leaveVehicle", id)
-	moveTo(id, baseSpawn(teamOf[id]))
+	moveTo(id, mode.startPoint(id))
 	deploy(id, now)
 	say(id, "戦闘区域を離れたため、自陣へ戻りました", "#ffcf6b")
 }
@@ -1146,10 +1521,10 @@ const onKill = (attacker, victim) => {
 	mode.onKill(attacker, victim)
 }
 const isDamageBlocked = (attacker, victim, now) => {
-	if (!match.ready) {
+	if (!isReady()) {
 		return false // 戦場が無いうちは、ふつうのワールドのまま
 	}
-	if (!playing() || !teamOf[victim] || now < profileOf(victim).shieldUntil) {
+	if (!playing() || !teamOf[victim] || spectators.has(victim) || now < profileOf(victim).shieldUntil) {
 		return true
 	}
 	if (attacker === victim) {
@@ -1167,39 +1542,44 @@ const cellKey = (x, y, z) => x + "," + y + "," + z
 // 元の戦場から変わったブロック。"x,y,z" -> { x, y, z, original 元のブロック, kind, at 変わった時刻 }
 //   kind  blast 爆発で壊れた   dug 掘られた   placed プレイヤーが置いた   final 試合が終わり、すぐ直す
 const changedBlocks = new Map()
-const localCell = (x, y, z) => [x - OX, y - OY, z - OZ]
-// 戦場と上空ロビーの範囲
-const inStage = (x, y, z) => {
-	if (!match.ready) {
-		return false
-	}
-	const [lx, ly, lz] = localCell(x, y, z)
-	const { halfX, halfZ, digDepth, lobby } = CFG.map
-	return Math.abs(lx) <= halfX + 1 && Math.abs(lz) <= halfZ + 1 && ly >= -digDepth - 1 && ly <= lobby.y + 7
+const localCell = (x, y, z) => [x - field.origin[0], y - field.origin[1], z - field.origin[2]]
+// ブロックが、その戦場（上空のロビーも含む）の中にあるか
+const isInField = ({ ready, origin, map }, x, y, z) => {
+	const top = map.lobby ? map.lobby.y + 7 : map.clearHeight + 1
+	return ready && Math.abs(x - origin[0]) <= map.halfX + 1 && Math.abs(z - origin[2]) <= map.halfZ + 1 &&
+		y - origin[1] >= -map.digDepth - 1 && y - origin[1] <= top
 }
-// 外周の壁、最下段、上空、復活地点と出撃エリア、旗、NPC の足元。だれにも、どの爆発でも変えられない
+const inStage = (x, y, z) => isInField(field, x, y, z)
+const inAnyField = (x, y, z) => Object.values(FIELDS).some((other) => isInField(other, x, y, z))
+// 外周の壁、最下段、上空、復活地点と出撃エリア、旗、NPC の足元、固定砲台の周り。だれにも、どの爆発でも変えられない
 const isProtected = (x, y, z) => {
 	const [lx, ly, lz] = localCell(x, y, z)
-	const { halfX, halfZ, digDepth, clearHeight, base } = CFG.map
+	const { halfX, halfZ, digDepth, clearHeight } = field.map
 	if (Math.abs(lx) >= halfX || Math.abs(lz) >= halfZ || ly <= -digDepth || ly > clearHeight) {
 		return true
 	}
-	if (ly >= -2 && base.safe.some(({ x1, x2, z1, z2 }) => -Math.abs(lx) >= x1 && -Math.abs(lx) <= x2 && lz >= z1 && lz <= z2)) {
+	if (field.safe.some((zone) => ly >= (zone.y || 0) - 2 && lx >= zone.x1 && lx <= zone.x2 && lz >= zone.z1 && lz <= zone.z2)) {
 		return true
 	}
-	const inFlag = flags.some(({ pos }) => {
-		const [fx, fy, fz] = pos
-		const [dx, dy, dz] = [lx - fx, ly - fy, lz - fz]
-		return Math.abs(dz) <= 1 && dy >= -2 && dy <= FLAG_POLE + 1 && dx >= -1 && dx <= (dy >= FLAG_POLE - 2 ? 4 : 1)
+	const inFlag = field.flags.some(({ pos, pole }) => {
+		const [dx, dy, dz] = [lx - pos[0], ly - pos[1], lz - pos[2]]
+		return Math.abs(dz) <= 1 && dy >= -2 && dy <= pole + 1 && dx >= -1 && dx <= (dy >= pole - 2 ? 4 : 1)
 	})
-	return inFlag || npcs.some(({ pos }) => Math.abs(lx - pos[0]) <= 1 && Math.abs(lz - pos[2]) <= 1 && ly >= pos[1] - 1 && ly <= pos[1] + 3)
+	const near = (pos, above) => Math.abs(lx - pos[0]) <= 1 && Math.abs(lz - pos[2]) <= 1 && ly >= pos[1] - 1 && ly <= pos[1] + above
+	return inFlag || npcs.some((npc) => npc.field === field && near(npc.pos, 3)) || field.guns.some((pos) => near(pos, 2))
 }
 const isFull = (x, y, z) => changedBlocks.size >= CFG.blocks.maxChanged && !changedBlocks.has(cellKey(x, y, z))
 
 // プレイヤーがブロックを変えられない理由。変えられるなら ""
 const changeRefusal = (id, x, y, z) => {
-	if (!inStage(x, y, z) || (!playing() && isAdmin(id))) {
+	if (!inAnyField(x, y, z) || (!playing() && isAdmin(id))) {
 		return "" // 管理者は、試合の外でなら戦場に手を加えられる
+	}
+	if (playing() && !inStage(x, y, z)) {
+		return "いま使っていない戦場のブロックは変えられません"
+	}
+	if (spectators.has(id)) {
+		return "観戦中は、ブロックを変えられません"
 	}
 	if (!playing() || !teamOf[id] || !CFG.blocks.playersCanBuild) {
 		return playing() ? "ブロックの設置と破壊は、いま使えません" : "ブロックを変えられるのは試合中だけです"
@@ -1230,7 +1610,7 @@ const blastResist = (name) => (BLAST_RESIST.find(([word]) => name.includes(word)
 // 本物の爆発は1ブロックずつ届くので、硬いブロックほど壊れにくいよう確率で決める
 const canBlastBreak = (x, y, z, name) => {
 	if (!inStage(x, y, z)) {
-		return true
+		return !inAnyField(x, y, z)
 	}
 	return playing() && CFG.blocks.blastBreaks && !isProtected(x, y, z) && !isFull(x, y, z) && Math.random() < 1 - blastResist(name) * 0.25
 }
@@ -1260,10 +1640,10 @@ const blastBlocks = ([cx, cy, cz], radius) => {
 }
 // 兵器コードから呼ばれる。戦場があるときは、ブロックの破壊をこちらで引き受けて true を返す
 globalThis.blastWarBlocks = (center, radius) => {
-	if (match.ready && playing() && CFG.blocks.blastBreaks && radius > 0) {
+	if (isReady() && playing() && CFG.blocks.blastBreaks && radius > 0) {
 		safe(() => blastBlocks(center.map(Math.floor), radius))
 	}
-	return match.ready
+	return isReady()
 }
 // 戦車が土のうや木箱に乗り上げたときに呼ばれる。踏みつぶせたら true
 globalThis.crushWarBlock = (x, y, z) => safe(() => {
@@ -1291,13 +1671,10 @@ globalThis.crushWarBlock = (x, y, z) => safe(() => {
 
 // --- 戦場の自動修復 ---
 const TILE = 8 // 壊れた場所を保存するときの、1区画の幅
-const damagedTiles = new Set() // 試合の間に変わったことのある区画の番号
 const repairQueue = [] // これから直すブロック
 let restoreGroups = [] // World Code の保存し直しで控えを失った区画の、設計図からの建て直し
-let savedDamage = ""
-let damageSavedAt = 0
 
-const tileOf = (lx, lz) => Math.floor((lx + CFG.map.halfX + 1) / TILE) * 100 + Math.floor((lz + CFG.map.halfZ + 1) / TILE)
+const tileOf = (lx, lz) => Math.floor((lx + field.map.halfX + 1) / TILE) * 100 + Math.floor((lz + field.map.halfZ + 1) / TILE)
 const noteChange = (x, y, z, from, to, kind) => {
 	const key = cellKey(x, y, z)
 	const cell = changedBlocks.get(key)
@@ -1308,7 +1685,7 @@ const noteChange = (x, y, z, from, to, kind) => {
 	}
 	changedBlocks.set(key, { x, y, z, original, kind, at: api.now() })
 	const [lx, , lz] = localCell(x, y, z)
-	damagedTiles.add(tileOf(lx, lz))
+	field.damagedTiles.add(tileOf(lx, lz))
 }
 // 試合の区切りで、置かれたブロックも含めて全部を元に戻し始める
 const repairStage = () => {
@@ -1331,14 +1708,16 @@ const planRepairs = (now) => {
 		}
 		repairQueue.sort((a, b) => b.y - a.y) // 後ろから取り出す
 	}
-	if (changedBlocks.size === 0 && restoreGroups.length === 0) {
-		damagedTiles.clear()
-	}
-	const text = [...damagedTiles].join(",")
-	if (text !== savedDamage && now - damageSavedAt >= 5000) {
-		savedDamage = text
-		damageSavedAt = now
-		safe(() => api.setLobbyDbValue(DB_DAMAGE, text))
+	for (const target of Object.values(FIELDS)) {
+		if (changedBlocks.size === 0 && restoreGroups.length === 0) {
+			target.damagedTiles.clear()
+		}
+		const text = [...target.damagedTiles].join(",")
+		if (text !== target.savedDamage && now - target.damageSavedAt >= 5000) {
+			target.savedDamage = text
+			target.damageSavedAt = now
+			safe(() => api.setLobbyDbValue(target.dbDamage, text))
+		}
 	}
 }
 // 人や乗り物を埋めてしまわないように、近くにだれかいる所は後回しにする
@@ -1389,27 +1768,34 @@ const restoreTiles = () => {
 	}
 	if (jobs.length === 0) {
 		restoreGroups.splice(i, 1)
-		flags.forEach((flag) => (flag.painted = ""))
+		repaintFlags()
 	}
 }
-const forgetDamage = () => {
-	changedBlocks.clear()
-	damagedTiles.clear()
+// 建て直した旗は、次の秒に塗り直す
+const repaintFlags = () => Object.values(FIELDS).forEach((target) => target.flags.forEach((flag) => (flag.painted = "")))
+// 建て直す戦場の、直す予定だった物を忘れる
+const forgetDamage = (target) => {
+	for (const [key, cell] of [...changedBlocks]) {
+		if (isInField(target, cell.x, cell.y, cell.z)) {
+			changedBlocks.delete(key)
+		}
+	}
+	target.damagedTiles.clear()
 	repairQueue.length = 0
-	restoreGroups = []
+	restoreGroups = restoreGroups.filter((jobs) => !jobs.some(({ from }) => isInField(target, from[0], from[1], from[2])))
 }
-const loadDamage = () => {
-	const text = String(safe(() => api.getLobbyDbValue(DB_DAMAGE), "") || "")
+const loadDamage = (target) => {
+	const text = String(safe(() => api.getLobbyDbValue(target.dbDamage), "") || "")
 	const tiles = text.split(",").filter(Boolean).map(Number).filter(Number.isInteger)
-	if (!match.ready || tiles.length === 0) {
+	if (!target.ready || tiles.length === 0) {
 		return
 	}
-	savedDamage = text
-	tiles.forEach((tile) => damagedTiles.add(tile))
-	const { halfX, halfZ, lobby } = CFG.map
+	target.savedDamage = text
+	tiles.forEach((tile) => target.damagedTiles.add(tile))
+	const { halfX, halfZ, lobby } = target.map
 	const parts = []
-	for (const [x1, y1, z1, x2, y2, z2, block] of createPlan()) {
-		if (y1 >= lobby.y) {
+	for (const [x1, y1, z1, x2, y2, z2, block] of target.createPlan()) {
+		if (lobby && y1 >= lobby.y) {
 			continue
 		}
 		for (const tile of tiles) {
@@ -1421,14 +1807,22 @@ const loadDamage = () => {
 			}
 		}
 	}
-	restoreGroups = groupJobs(parts)
+	restoreGroups.push(...groupJobs(parts, target.origin))
 }
 
 // ============================================================================
 // 9. 兵器の出撃枠
 // ============================================================================
-// 出撃枠の種類ごとに1つ作る
-const createSortieDesk = ({ label, unit, settings, zoneName, inZone }) => {
+// 同時に出せる数。陣営ごとに使える兵器が決まっているモードでは、mode.sorties の数にする
+const sortieLimit = (team, group, key, normal) => {
+	if (!mode.sorties) {
+		return normal
+	}
+	const keys = key ? [key] : Object.keys(SORTIES).filter((other) => SORTIES[other].group === group)
+	return Math.max(0, ...keys.map((other) => mode.sorties[team][other] || 0))
+}
+// 出撃枠の種類ごとに1つ作る。group は jet / transport / tank
+const createSortieDesk = ({ group, label, unit, settings, zoneName, inZone }) => {
 	const active = new Map() // 出撃中のプレイヤーID -> チーム
 	const readyAt = new Map() // プレイヤーID -> 次に出撃できる時刻
 	const waitOf = (id) => Math.max(0, Math.ceil(((readyAt.get(id) || 0) - api.now()) / 1000))
@@ -1456,21 +1850,29 @@ const createSortieDesk = ({ label, unit, settings, zoneName, inZone }) => {
 				say(id, `${label}が復活しました。自陣の${zoneName}から無料で出撃できます`, "#8fe388")
 			}
 		},
-		// 出撃できない理由。出撃できるなら ""
-		refusal(id) {
+		// 出撃できない理由。出撃できるなら ""。key は機種
+		refusal(id, key) {
 			const team = teamOf[id]
-			if (!match.ready) {
+			if (!isReady()) {
 				return ""
 			}
 			if (!playing() || !team) {
 				return `${label}は試合中だけ出撃できます`
 			}
+			if (spectators.has(id)) {
+				return "観戦中は出撃できません"
+			}
+			const limit = sortieLimit(team, group, key, settings.maxPerTeam)
+			if (limit === 0) {
+				const names = Object.keys(mode.sorties[team]).map((other) => SORTIES[other].name).join("・")
+				return `${key ? SORTIES[key].name : label}は、${mode.name}の${mode.roles[team]}では使えません。使えるのは、${names}です`
+			}
 			const wait = waitOf(id)
 			if (wait > 0) {
 				return `${label}は復活待ちです。残り${wait}秒${settings.price ? "。ショップの「兵器出撃」でコインを払えば、すぐ出撃できます" : ""}`
 			}
-			if ([...active].filter(([other, side]) => other !== id && side === team).length >= settings.maxPerTeam) {
-				return `${label}は1チーム同時に${settings.maxPerTeam}${unit}までです`
+			if ([...active].filter(([other, side]) => other !== id && side === team).length >= limit) {
+				return `${label}は1チーム同時に${limit}${unit}までです`
 			}
 			return inZone(id, team) ? "" : `${label}は自陣の${zoneName}から出撃できます`
 		},
@@ -1490,32 +1892,33 @@ const createSortieDesk = ({ label, unit, settings, zoneName, inZone }) => {
 		},
 	}
 }
-const inBaseZone = (id, team, { x1, x2, z1, z2 }, margin) => {
-	const [x, , z] = forTeam(team, toLocal(api.getPosition(id)))
-	return x >= x1 - margin && x <= x2 + margin && z >= z1 - margin && z <= z2 + margin
+// 基地のその設備の近くにいるか。設備の無い基地なら false
+const inBaseZone = (id, zone, margin) => {
+	const [x, , z] = toLocal(api.getPosition(id))
+	return !!zone && x >= zone.x1 - margin && x <= zone.x2 + margin && z >= zone.z1 - margin && z <= zone.z2 + margin
 }
-const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, team, CFG.map.base.runway, 8)
+const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, baseOf(team).runway, 8)
 const desks = {
-	jet: createSortieDesk({ label: "戦闘機", unit: "機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
-	transport: createSortieDesk({ label: "輸送機", unit: "機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
+	jet: createSortieDesk({ group: "jet", label: "戦闘機", unit: "機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
+	transport: createSortieDesk({ group: "transport", label: "輸送機", unit: "機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
 	tank: createSortieDesk({
-		label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
-		inZone: (id, team) => inBaseZone(id, team, CFG.map.base.motorPool, 4),
+		group: "tank", label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
+		inZone: (id, team) => inBaseZone(id, baseOf(team).motorPool, 4),
 	}),
 }
 const deskOf = (group) => desks[group] || desks.jet
 const resetSorties = () => Object.values(desks).forEach((desk) => desk.reset())
 const launch = (id, key) => {
 	const { group } = SORTIES[key]
-	const { jetPad, transportPad, tankPads } = CFG.map.base
-	const refusal = inVehicle(id) ? "もう乗り物に乗っています" : deskOf(group).refusal(id)
+	const refusal = inVehicle(id) ? "もう乗り物に乗っています" : deskOf(group).refusal(id, key)
 	if (refusal) {
 		say(id, refusal, "#ffcf6b")
 	} else if (typeof globalThis.launchJetAt !== "function") {
 		say(id, "兵器のコード（jet_fighter.js）が入っていません", "#ffcf6b")
-	} else if (match.ready && teamOf[id]) {
+	} else if (isReady() && teamOf[id]) {
+		const { jetPad, transportPad, tankPads } = baseOf(teamOf[id])
 		const pads = group === "tank" ? tankPads : [group === "transport" ? transportPad : jetPad]
-		callVehicle("launchJetAt", id, pads.map((pad) => standAt(forTeam(teamOf[id], pad))), facingEnemy(teamOf[id]), key)
+		callVehicle("launchJetAt", id, pads.map(standAt), facingEnemy(teamOf[id]), key)
 	}
 }
 // ショップでの出撃。復活待ちの間に選んだときは、コインを払ってすぐ出撃する
@@ -1536,21 +1939,21 @@ const buySortie = (id, key) => {
 		say(id, `${name}を${price}コインで買いました（残り ${profile.coins}コイン）`, "#8fe388")
 	}
 }
-// 復活待ちの間だけ、出撃ボタンを値段の表示に変える
+// 出撃ボタンの文字。復活待ちの間は値段、そのモードで使えない兵器には「使用不可」と出す
 const showSortieShop = (id) => {
 	for (const [key, sortie] of Object.entries(SORTIES)) {
 		const desk = deskOf(sortie.group)
 		const price = desk.priceOf(key)
-		if (price) {
-			show(id, "sortie:" + key, { buyButtonText: playing() && desk.waitOf(id) ? `${price}コイン` : "出撃" }, (changes) => api.updateShopItemForPlayer(id, SHOP_SORTIE, key, changes))
-		}
+		const active = playing() && !!teamOf[id]
+		const text = active && sortieLimit(teamOf[id], sortie.group, key, 1) === 0 ? "使用不可" : active && price && desk.waitOf(id) ? `${price}コイン` : "出撃"
+		show(id, "sortie:" + key, { buyButtonText: text }, (changes) => api.updateShopItemForPlayer(id, SHOP_SORTIE, key, changes))
 	}
 }
 
-// 兵器コードから使う関数。group は jet / transport / tank
+// 兵器コードから使う関数。group は jet / transport / tank、key は機種
 globalThis.getWarTeam = (id) => teamOf[id]
-globalThis.canSpawnWarJet = (id, group) => deskOf(group).refusal(id) === ""
-globalThis.getWarJetRefusal = (id, group) => deskOf(group).refusal(id)
+globalThis.canSpawnWarJet = (id, group, key) => deskOf(group).refusal(id, key) === ""
+globalThis.getWarJetRefusal = (id, group, key) => deskOf(group).refusal(id, key)
 globalThis.onWarJetSpawned = (id, group) => {
 	deskOf(group).spawned(id)
 	if (group === "transport" && teamOf[id]) {
@@ -1568,7 +1971,7 @@ globalThis.onWarVehicleDestroyed = (attacker) => {
 		say(attacker, `敵の兵器を撃破しました。コイン +${CFG.coins.vehicle}`, "#ffd27a")
 	}
 }
-globalThis.getWarHudRows = (id) => (playing() && teamOf[id] ? matchRows() : [])
+globalThis.getWarHudRows = (id) => (playing() && teamOf[id] ? matchRows(id) : [])
 
 // ============================================================================
 // 10. 画面表示
@@ -1584,27 +1987,26 @@ const show = (id, key, value, send) => {
 }
 const showOption = (id, option, value) => show(id, option, value, (v) => api.setClientOption(id, option, v))
 
-const matchRows = () => [
+const matchRows = (id) => [
 	["残り時間  " + clock(Math.max(0, Math.ceil((match.endsAt - api.now()) / 1000))), "#ffffff"],
-	[`チケット  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
-	[mode.status().map((part) => part.str).join(""), "#ffffff"],
+	...mode.rows(id),
 ]
 const hudText = (id, now) => {
 	const profile = profileOf(id)
-	const line = (str, color) => styled(str + "\n", color || "#ffffff")
+	const line = hudLine
 	const title = line("MODERN WARFARE", "#ffd27a")
 	const coins = styled(`コイン  ${profile.coins}`, "#ffd86b")
 	const kit = CLASSES[profile.classId].name
 	if (builder.running) {
-		return [title, line(`戦場を建築中  ${builder.percent()}%`), coins]
+		return [title, line(`${builder.target.name}を建築中  ${builder.percent()}%`), coins]
 	}
-	if (!match.ready) {
-		return builder.place
+	if (!isReady()) {
+		return FIELDS.war.place
 			? [title, line("戦場が広い新しい形になりました"), line("管理者が !buildwar で建て直せます", "#c8d2dc"), coins]
 			: [title, line("戦場がまだありません"), line("管理者が !buildwar here で建築できます", "#c8d2dc"), coins]
 	}
 	if (match.phase === "result") {
-		return [title, line(match.result, "#ffd27a"), line(`赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`), coins]
+		return [title, line(match.result, "#ffd27a"), line(mode.score()), coins]
 	}
 	if (!playing() || !teamOf[id]) {
 		const count = api.getPlayerIds().length
@@ -1615,23 +2017,20 @@ const hudText = (id, now) => {
 		return [
 			title, line(state),
 			line("次のモードの投票", "#ffd27a"),
-			...Object.entries(MODES).map(([key, info]) => line(`${info.name}  ${voteCount(key)}票${key === myVote ? "  投票済み" : ""}`, key === myVote ? "#8fe388" : "#ffffff")),
+			...Object.entries(MODES).map(([key, info]) => (isModeOpen(key)
+				? line(`${info.name}  ${voteCount(key)}票${key === myVote ? "  投票済み" : ""}`, key === myVote ? "#8fe388" : "#ffffff")
+				: line(`${info.name}  未建築（!buildhq）`, "#9aa4ae"))),
 			line("兵科  " + kit), line("称号  " + TITLES[profile.title].name, TITLES[profile.title].color),
 			line("NPC か Bキーのショップで変更", "#c8d2dc"),
 			line(`通算キル ${profile.kills}  占領 ${profile.captures}  勝利 ${profile.wins}`), coins,
 		]
 	}
-	const team = TEAMS[teamOf[id]]
-	const { red, blue } = match.tickets
 	const jetWait = desks.jet.waitOf(id)
-	const rallyLeft = Math.ceil((match.rallyUntil[teamOf[id]] - now) / 1000)
 	return [
 		title,
 		line("残り時間  " + clock(Math.max(0, Math.ceil((match.endsAt - now) / 1000)))),
-		styled("赤 ", TEAMS.red.color), styled(String(red), TEAMS.red.color), styled("  対  ", "#ffffff"), line(`青 ${blue}`, TEAMS.blue.color),
-		...mode.status(), line(""),
-		line(`${team.name}  ${kit}`, team.color),
-		...(rallyLeft > 0 ? [line(`ラリー中  残り${rallyLeft}秒`, "#8fe388")] : []),
+		...mode.hudLines(id, now),
+		...(spectators.has(id) ? [line("観戦中（チケットの回復待ち）", "#ffcf6b")] : []),
 		...(jetWait > 0 ? [line(`戦闘機  復活まで${jetWait}秒`, "#ffcf6b")] : []),
 		line(`キル ${profile.roundKills}  占領 ${profile.roundCaptures}`),
 		coins,
@@ -1708,8 +2107,9 @@ const updateScreen = (id, now) => {
 		showOption(id, "secsToRespawn", mode.respawnSec(teamOf[id], now))
 	}
 	showOption(id, "middleTextTop", active ? mode.topText(id) : "")
-	showOption(id, "middleTextUpper", match.phase === "result" ? match.result : "")
-	const target = active && api.isAlive(id) ? mode.target(id) : null
+	const { banner } = match
+	showOption(id, "middleTextUpper", match.phase === "result" ? match.result : active && now < banner.until ? [styled(banner.text, banner.color)] : "")
+	const target = active && (api.isAlive(id) || mode.roles) ? mode.target(id) : null
 	show(id, "arrow", target, (goal) => {
 		if (goal) {
 			api.setDirectionArrow(id, ARROW_ID, goal.pos, goal.text, true, { color: goal.color })
@@ -1737,18 +2137,23 @@ const LOBBY_BOOTHS = [
 	{ name: "KIT変更（兵科）", prompt: "兵科を選ぶ", x: -8, color: "Green Concrete", head: "trader_black", action: "class" },
 	{ name: "称号変更", prompt: "称号を選ぶ", x: 8, color: "Orange Concrete", head: "wizard", action: "title" },
 ]
+const baseNpcs = (home, team) => {
+	const base = home.bases[team]
+	return [
+		{ team, name: "補給NPC（物資・兵科）", prompt: "ブロックやアイテムを買う・兵科を選ぶ", pos: base.supplyNpc, face: [-TEAMS[team].side, 0, 0], action: "supply" },
+		{ team, name: "航空機 出撃受付", prompt: "乗る機体を選ぶ", pos: base.jetNpc, face: [0, 0, 1], action: "sortie" },
+		{ team, name: "戦車 出撃受付", prompt: "戦車で出撃する", pos: base.tankNpc, face: [0, 0, 1], action: "tank" },
+	].filter((npc) => npc.pos)
+}
 const npcs = [
-	...LOBBY_BOOTHS.map((booth) => ({ ...booth, inLobby: true, pos: [booth.x, CFG.map.lobby.y, 3 - CFG.map.lobby.half], face: [0, 0, 1] })),
-	...["red", "blue"].flatMap((team) => [
-		{ team, name: "補給NPC（物資・兵科）", prompt: "ブロックやアイテムを買う・兵科を選ぶ", pos: forTeam(team, CFG.map.base.supplyNpc), face: [-TEAMS[team].side, 0, 0], action: "supply" },
-		{ team, name: "航空機 出撃受付", prompt: "乗る機体を選ぶ", pos: forTeam(team, CFG.map.base.jetNpc), face: [0, 0, 1], action: "sortie" },
-		{ team, name: "戦車 出撃受付", prompt: "戦車で出撃する", pos: forTeam(team, CFG.map.base.tankNpc), face: [0, 0, 1], action: "tank" },
-	]),
-	// 占領しているチームだけが使える、拠点の補給NPC
-	...flags.map((flag) => ({
-		flag, name: `拠点${flag.id} 補給NPC`, prompt: "ブロックやアイテムを買う", head: "trader_black", action: "supply",
-		pos: flag.pos.map((v, i) => v + CFG.map.flagNpc[i]), face: [-1, 0, -1],
-	})),
+	...LOBBY_BOOTHS.map((booth) => ({ ...booth, field: FIELDS.war, inLobby: true, pos: [booth.x, CFG.map.lobby.y, 3 - CFG.map.lobby.half], face: [0, 0, 1] })),
+	...Object.values(FIELDS).flatMap((home) => [
+		...baseNpcs(home, "red"), ...baseNpcs(home, "blue"),
+		// 占領しているチームだけが使える、拠点の補給NPC
+		...home.flags.map((flag) => ({
+			flag, name: `${flag.label} 補給NPC`, prompt: "ブロックやアイテムを買う", head: "trader_black", action: "supply", pos: flag.npcPos, face: [-1, 0, -1],
+		})),
+	].map((npc) => ({ ...npc, field: home }))),
 ].map((npc) => ({ ...npc, id: null, retryAt: 0 }))
 let npcsDirty = false
 let npcsSavedAt = 0
@@ -1763,7 +2168,7 @@ const deleteNpc = (npc) => {
 }
 const updateNpcs = (now) => {
 	for (const npc of npcs) {
-		if (!!npc.inLobby !== (match.phase === "lobby") || (npc.flag && !mode.uses(npc.flag))) {
+		if (!!npc.inLobby !== (match.phase === "lobby") || npc.field !== field || (npc.flag && !mode.uses(npc.flag))) {
 			deleteNpc(npc)
 			npc.retryAt = 0
 			continue
@@ -1812,7 +2217,7 @@ const useNpc = (id, npc, now) => {
 			api.openShop(id, false, SHOP_SUPPLY)
 		} else if (now >= profile.npcReadyAt) {
 			profile.npcReadyAt = now + 1000
-			say(id, npc.flag ? `拠点${npc.flag.id}を占領すると、ここで物資を買えます` : "敵チームの補給NPCは使えません", "#ffcf6b")
+			say(id, npc.flag ? `${npc.flag.label}を占領すると、ここで物資を買えます` : "敵チームの補給NPCは使えません", "#ffcf6b")
 		}
 		return
 	}
@@ -1831,10 +2236,10 @@ const useNpc = (id, npc, now) => {
 // 12. 戦場の設計図
 // ============================================================================
 // [x1, y1, z1, x2, y2, z2, ブロック] を並べる。座標は origin からのずれで、y = 0 が地面のブロック
-const createPlan = () => {
+const SANDBAG = "Sandstone"
+// 2つの戦場で共通に使う、建築の部品
+const createPlanTools = () => {
 	const jobs = []
-	const { halfX, halfZ, clearHeight, digDepth, lobby, base } = CFG.map
-	const { front } = base
 	const fill = (x1, y1, z1, x2, y2, z2, block) =>
 		jobs.push([Math.min(x1, x2), Math.min(y1, y2), Math.min(z1, z2), Math.max(x1, x2), Math.max(y1, y2), Math.max(z1, z2), block])
 	// 左右反対の場所にも同じ物を作り、両チームの条件をそろえる
@@ -1843,14 +2248,13 @@ const createPlan = () => {
 		fill(-x1, y1, z1, -x2, y2, z2, blueBlock || block)
 	}
 	// (dx, dz) を原点として置く
-	const at = (put, dx, dz) => (x1, y1, z1, x2, y2, z2, ...blocks) => put(x1 + dx, y1, z1 + dz, x2 + dx, y2, z2 + dz, ...blocks)
+	const at = (put, dx, dz, dy = 0) => (x1, y1, z1, x2, y2, z2, ...blocks) => put(x1 + dx, y1 + dy, z1 + dz, x2 + dx, y2 + dy, z2 + dz, ...blocks)
 	const walls = (put, x1, y1, z1, x2, y2, z2, block, blueBlock) => {
 		put(x1, y1, z1, x2, y2, z1, block, blueBlock)
 		put(x1, y1, z2, x2, y2, z2, block, blueBlock)
 		put(x1, y1, z1, x1, y2, z2, block, blueBlock)
 		put(x2, y1, z1, x2, y2, z2, block, blueBlock)
 	}
-	const SANDBAG = "Sandstone"
 	const sandbags = (put, x1, z1, x2, z2, y = 1) => {
 		put(x1, y, z1, x2, y, z2, SANDBAG)
 		// 両端を1段高くして、隠れる所と撃つ所を作る
@@ -1870,38 +2274,8 @@ const createPlan = () => {
 		}
 	}
 
-	const ground = () => {
-		// 空にする作業は、4段ずつに分けて軽くする
-		for (let y = 1; y <= clearHeight; y += 4) {
-			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, clearHeight), halfZ, "Air")
-		}
-		// 塹壕や防空壕を掘れるよう、地面の下を厚くしておく
-		fill(-halfX, -digDepth, -halfZ, halfX, -4, halfZ, "Stone")
-		fill(-halfX, -3, -halfZ, halfX, -1, halfZ, "Dirt")
-		fill(-halfX, 0, -halfZ, halfX, 0, halfZ, "Grass Block")
-		// 外周の壁
-		walls(fill, -halfX, 1, -halfZ, halfX, 5, halfZ, "Stone Bricks")
-		walls(fill, -halfX, 6, -halfZ, halfX, 6, halfZ, "Light Gray Concrete")
-		// 両方の基地を結ぶ道と、そこから各拠点へ入る道。南は滑走路の先から拠点Bへ続く
-		both(front, 0, -3, 0, 0, 3, "Gravel")
-		both(-61, 0, -20, -55, 0, -4, "Gravel")
-		fill(-3, 0, 4, 3, 0, 15, "Gravel")
-		both(-103, 0, 43, -29, 0, 47, "Gravel")
-	}
-
-	// 赤の基地と、左右反対の青の基地。基地の中の座標は、正面の壁を x = 0 として書く
-	const bases = () => {
-		const put = at(both, front, 0)
-		put(-25, 0, -36, -1, 0, 52, "Light Gray Concrete")
-		// 正面の低い壁。中央の門、滑走路の前、車両エリアの前は開けておく
-		for (const [z1, z2] of [[1 - halfZ, -36], [-16, -6], [6, 36], [53, halfZ - 1]]) {
-			put(0, 1, z1, 0, 3, z2, "White Concrete")
-			put(0, 4, z1, 0, 4, z2, "Red Concrete", "Blue Concrete")
-		}
-		sandbags(put, 4, -9, 4, -6)
-		sandbags(put, 4, 6, 4, 9)
-
-		// 司令部（復活する建物）
+	// 基地の建物（復活する所）。基地の正面を x = 0 とした座標
+	const hall = (put) => {
 		put(-24, 0, -10, -10, 0, 10, "Smooth Stone")
 		walls(put, -24, 1, -10, -10, 5, 10, "White Concrete")
 		walls(put, -24, 6, -10, -10, 6, 10, "Red Concrete", "Blue Concrete")
@@ -1919,62 +2293,31 @@ const createPlan = () => {
 			put(-23, 1, z, -23, 2, z, "Crate")
 			put(-17, 5, z, -17, 5, z, "Glow Lamp")
 		}
-		const [nx, , nz] = base.supplyNpc
-		both(nx, 1, nz, nx, 1, nz, "Red Concrete", "Blue Concrete")
-
-		// 滑走路
-		const { x1, x2, z1, z2 } = base.runway
-		both(x1, 0, z1, x2, 0, z2, "Black Concrete")
-		both(x1, 0, z1 - 1, x2, 0, z1 - 1, "Yellow Concrete")
-		both(x1, 0, z2 + 1, x2, 0, z2 + 1, "Yellow Concrete")
+	}
+	const runway = (put, { x1, x2, z1, z2 }) => {
+		put(x1, 0, z1, x2, 0, z2, "Black Concrete")
+		put(x1, 0, z1 - 1, x2, 0, z1 - 1, "Yellow Concrete")
+		put(x1, 0, z2 + 1, x2, 0, z2 + 1, "Yellow Concrete")
 		const mid = Math.floor((z1 + z2) / 2)
 		for (let x = x1 + 6; x < x2 - 4; x += 5) {
-			both(x, 0, mid, x + 2, 0, mid + 1, "White Concrete")
+			put(x, 0, mid, x + 2, 0, mid + 1, "White Concrete")
 		}
 		for (const z of [z1 + 1, z1 + 3, z2 - 3, z2 - 1]) {
-			both(x1 + 1, 0, z, x1 + 3, 0, z, "White Concrete")
-			both(x2 - 3, 0, z, x2 - 1, 0, z, "White Concrete")
+			put(x1 + 1, 0, z, x1 + 3, 0, z, "White Concrete")
+			put(x2 - 3, 0, z, x2 - 1, 0, z, "White Concrete")
 		}
-		const [jx, , jz] = base.jetNpc
-		both(jx - 1, 1, jz, jx + 1, 1, jz, "Yellow Concrete")
-
-		// 管制塔
-		walls(put, -24, 1, 28, -20, 9, 32, "White Concrete")
-		put(-25, 10, 27, -19, 10, 33, "Light Gray Concrete")
-		walls(put, -24, 11, 28, -20, 12, 32, "Glass")
-		put(-25, 13, 27, -19, 13, 33, "Red Concrete", "Blue Concrete")
-		put(-22, 14, 30, -22, 17, 30, "Block of Iron")
-
-		// 車両出撃エリア。奥の1両分だけ屋根がある
-		const pool = base.motorPool
-		both(pool.x1, 0, pool.z1, pool.x2, 0, pool.z2, "Gray Concrete")
+	}
+	// 戦車の車庫。奥の1両分だけ屋根がある
+	const motorPool = (put, pool) => {
+		put(pool.x1, 0, pool.z1, pool.x2, 0, pool.z2, "Gray Concrete")
 		for (const x of [pool.x1, pool.x1 + 8, pool.x2]) {
-			both(x, 0, pool.z1, x, 0, pool.z2, "Yellow Concrete")
+			put(x, 0, pool.z1, x, 0, pool.z2, "Yellow Concrete")
 		}
 		for (const x of [pool.x1, pool.x2]) {
-			both(x, 1, pool.z1, x, 5, pool.z1, "Block of Iron")
-			both(x, 1, pool.z1 + 8, x, 5, pool.z1 + 8, "Block of Iron")
+			put(x, 1, pool.z1, x, 5, pool.z1, "Block of Iron")
+			put(x, 1, pool.z1 + 8, x, 5, pool.z1 + 8, "Block of Iron")
 		}
-		both(pool.x1 - 1, 6, pool.z1 - 1, pool.x2 + 1, 6, pool.z1 + 9, "Green Concrete")
-
-		// 格納庫（滑走路の南）と、北の兵舎
-		put(-24, 0, 58, -6, 0, 74, "Light Gray Concrete")
-		walls(put, -24, 1, 58, -6, 7, 74, "Smooth Stone")
-		put(-22, 1, 58, -8, 6, 58, "Air")
-		put(-24, 8, 58, -6, 8, 74, "Red Concrete", "Blue Concrete")
-		put(-23, 8, 60, -7, 8, 72, "Gray Concrete")
-		put(-22, 1, 71, -19, 2, 72, "Crate")
-		put(-11, 1, 70, -8, 1, 72, "Hollow Crate")
-		for (const z of [-54, -72]) {
-			put(-23, 0, z, -9, 0, z + 9, "Smooth Stone")
-			walls(put, -23, 1, z, -9, 4, z + 9, "Green Concrete")
-			put(-23, 5, z, -9, 5, z + 9, "Green Concrete")
-			put(-17, 1, z + 9, -15, 3, z + 9, "Air")
-			put(-9, 1, z + 4, -9, 3, z + 5, "Air")
-			put(-21, 2, z + 9, -20, 3, z + 9, "Glass")
-			put(-12, 2, z + 9, -11, 3, z + 9, "Glass")
-			put(-17, 4, z + 5, -16, 4, z + 5, "Glow Lamp")
-		}
+		put(pool.x1 - 1, 6, pool.z1 - 1, pool.x2 + 1, 6, pool.z1 + 9, "Green Concrete")
 	}
 
 	// 四角い建物。窓と出入口を壁に開け、ruin のときは角と屋根を崩す
@@ -2019,10 +2362,121 @@ const createPlan = () => {
 		put(cx + 3, 1, cz - 1, cx + 3, 1, cz, "Cracked Stone Bricks")
 	}
 
-	const flagStand = ({ pos }) => {
+	const flagStand = ({ pos, pole }) => {
 		const [x, y, z] = pos
 		fill(x - 1, y, z - 1, x + 1, y, z + 1, "Smooth Stone")
-		fill(x, y + 1, z, x, y + FLAG_POLE, z, "Block of Iron")
+		fill(x, y + 1, z, x, y + (pole || 8), z, "Block of Iron")
+	}
+	// 平地に置く物の一覧（土のう・岩・トラック・木・コンテナ・建物）を並べる
+	const scatter = (put, area) => {
+		const { rocks, trees } = area
+		const houses = area.houses || []
+		const trucks = area.trucks || []
+		const containers = area.containers || []
+		for (const [x, z] of area.sandbags) {
+			sandbags(put, x, z, x + 4, z)
+		}
+		for (const [x, z] of rocks) {
+			put(x, 1, z, x + 2, 1, z + 2, "Messy Stone")
+			put(x, 2, z, x + 1, 3, z + 1, "Stone")
+		}
+		for (const [x, z] of trucks) {
+			put(x, 1, z, x + 5, 3, z + 1, "Gray Concrete")
+			put(x, 2, z, x + 1, 2, z + 1, "Air")
+		}
+		for (const [x, z] of trees) {
+			put(x, 1, z, x, 5, z, "Maple Log")
+			put(x - 2, 5, z - 2, x + 2, 6, z + 2, "Maple Leaves")
+			put(x - 1, 7, z - 1, x + 1, 7, z + 1, "Maple Leaves")
+		}
+		// コンテナ置き場。戦車も通れる幅で並べる
+		for (const [x, z, block, high] of containers) {
+			put(x, 1, z, x + 7, 3, z + 2, block)
+			if (high) {
+				put(x, 4, z, x + 7, 6, z + 2, high)
+			}
+		}
+		for (const [x1, z1, x2, z2, floors, wall, ruin] of houses) {
+			house(put, x1, z1, x2, z2, floors, wall, ruin)
+		}
+	}
+	return { jobs, fill, both, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter }
+}
+
+// フロントラインなどで使う戦場
+const createPlan = () => {
+	const { jobs, fill, both, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter } = createPlanTools()
+	const { halfX, halfZ, clearHeight, digDepth, lobby, base } = CFG.map
+	const { front } = base
+
+	const ground = () => {
+		// 空にする作業は、4段ずつに分けて軽くする
+		for (let y = 1; y <= clearHeight; y += 4) {
+			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, clearHeight), halfZ, "Air")
+		}
+		// 塹壕や防空壕を掘れるよう、地面の下を厚くしておく
+		fill(-halfX, -digDepth, -halfZ, halfX, -4, halfZ, "Stone")
+		fill(-halfX, -3, -halfZ, halfX, -1, halfZ, "Dirt")
+		fill(-halfX, 0, -halfZ, halfX, 0, halfZ, "Grass Block")
+		// 外周の壁
+		walls(fill, -halfX, 1, -halfZ, halfX, 5, halfZ, "Stone Bricks")
+		walls(fill, -halfX, 6, -halfZ, halfX, 6, halfZ, "Light Gray Concrete")
+		// 両方の基地を結ぶ道と、そこから各拠点へ入る道。南は滑走路の先から拠点Bへ続く
+		both(front, 0, -3, 0, 0, 3, "Gravel")
+		both(-61, 0, -20, -55, 0, -4, "Gravel")
+		fill(-3, 0, 4, 3, 0, 15, "Gravel")
+		both(-103, 0, 43, -29, 0, 47, "Gravel")
+	}
+
+	// 赤の基地と、左右反対の青の基地。基地の中の座標は、正面の壁を x = 0 として書く
+	const bases = () => {
+		const put = at(both, front, 0)
+		put(-25, 0, -36, -1, 0, 52, "Light Gray Concrete")
+		// 正面の低い壁。中央の門、滑走路の前、車両エリアの前は開けておく
+		for (const [z1, z2] of [[1 - halfZ, -36], [-16, -6], [6, 36], [53, halfZ - 1]]) {
+			put(0, 1, z1, 0, 3, z2, "White Concrete")
+			put(0, 4, z1, 0, 4, z2, "Red Concrete", "Blue Concrete")
+		}
+		sandbags(put, 4, -9, 4, -6)
+		sandbags(put, 4, 6, 4, 9)
+
+		hall(put)
+		const [nx, , nz] = base.supplyNpc
+		both(nx, 1, nz, nx, 1, nz, "Red Concrete", "Blue Concrete")
+
+		// 滑走路
+		runway(both, base.runway)
+		const [jx, , jz] = base.jetNpc
+		both(jx - 1, 1, jz, jx + 1, 1, jz, "Yellow Concrete")
+
+		// 管制塔
+		walls(put, -24, 1, 28, -20, 9, 32, "White Concrete")
+		put(-25, 10, 27, -19, 10, 33, "Light Gray Concrete")
+		walls(put, -24, 11, 28, -20, 12, 32, "Glass")
+		put(-25, 13, 27, -19, 13, 33, "Red Concrete", "Blue Concrete")
+		put(-22, 14, 30, -22, 17, 30, "Block of Iron")
+
+		// 車両出撃エリア
+		motorPool(both, base.motorPool)
+
+		// 格納庫（滑走路の南）と、北の兵舎
+		put(-24, 0, 58, -6, 0, 74, "Light Gray Concrete")
+		walls(put, -24, 1, 58, -6, 7, 74, "Smooth Stone")
+		put(-22, 1, 58, -8, 6, 58, "Air")
+		put(-24, 8, 58, -6, 8, 74, "Red Concrete", "Blue Concrete")
+		put(-23, 8, 60, -7, 8, 72, "Gray Concrete")
+		put(-22, 1, 71, -19, 2, 72, "Crate")
+		put(-11, 1, 70, -8, 1, 72, "Hollow Crate")
+		for (const z of [-54, -72]) {
+			put(-23, 0, z, -9, 0, z + 9, "Smooth Stone")
+			walls(put, -23, 1, z, -9, 4, z + 9, "Green Concrete")
+			put(-23, 5, z, -9, 5, z + 9, "Green Concrete")
+			put(-17, 1, z + 9, -15, 3, z + 9, "Air")
+			put(-9, 1, z + 4, -9, 3, z + 5, "Air")
+			put(-21, 2, z + 9, -20, 3, z + 9, "Glass")
+			put(-12, 2, z + 9, -11, 3, z + 9, "Glass")
+			put(-17, 4, z + 5, -16, 4, z + 5, "Glow Lamp")
+		}
 	}
 
 	// 拠点A : 市街地廃墟。座標は旗を原点として書く
@@ -2144,37 +2598,8 @@ const createPlan = () => {
 
 	// 拠点の間の平地。左右に同じ物を置き、丘の周りの空き地だけは別に埋める
 	const midfield = () => {
-		for (const [put, area] of [[both, FIELD], [fill, HILL_SIDE]]) {
-			const { rocks, trees, houses } = area
-			const trucks = area.trucks || []
-			const containers = area.containers || []
-			for (const [x, z] of area.sandbags) {
-				sandbags(put, x, z, x + 4, z)
-			}
-			for (const [x, z] of rocks) {
-				put(x, 1, z, x + 2, 1, z + 2, "Messy Stone")
-				put(x, 2, z, x + 1, 3, z + 1, "Stone")
-			}
-			for (const [x, z] of trucks) {
-				put(x, 1, z, x + 5, 3, z + 1, "Gray Concrete")
-				put(x, 2, z, x + 1, 2, z + 1, "Air")
-			}
-			for (const [x, z] of trees) {
-				put(x, 1, z, x, 5, z, "Maple Log")
-				put(x - 2, 5, z - 2, x + 2, 6, z + 2, "Maple Leaves")
-				put(x - 1, 7, z - 1, x + 1, 7, z + 1, "Maple Leaves")
-			}
-			// コンテナ置き場。戦車も通れる幅で並べる
-			for (const [x, z, block, high] of containers) {
-				put(x, 1, z, x + 7, 3, z + 2, block)
-				if (high) {
-					put(x, 4, z, x + 7, 6, z + 2, high)
-				}
-			}
-			for (const [x1, z1, x2, z2, floors, wall, ruin] of houses) {
-				house(put, x1, z1, x2, z2, floors, wall, ruin)
-			}
-		}
+		scatter(both, FIELD)
+		scatter(fill, HILL_SIDE)
 	}
 
 	// 上空ロビー。北の壁に、NPC が立つ3つの受付を並べる
@@ -2264,12 +2689,349 @@ const hillHeight = (x, z) => {
 	return HILL_RADII.filter((r) => hillSpans(r).some(([w, d]) => Math.abs(x - cx) <= w && Math.abs(z - cz) <= d)).length
 }
 
+// 司令部攻防戦の要塞。西（赤・攻め側）の低地から、東（青・守り側）の司令部へ、2段の崖を上がる
+const createHqPlan = () => {
+	const { jobs, fill, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter } = createPlanTools()
+	const { halfX, halfZ, clearHeight, digDepth, terraces, flags: points, bases } = CFG.hqMap
+	const [low, high] = terraces // 1段目と2段目
+	const [outpost, fort, bunker] = points
+
+	const ground = () => {
+		for (let y = 1; y <= clearHeight; y += 4) {
+			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, clearHeight), halfZ, "Air")
+		}
+		fill(-halfX, -digDepth, -halfZ, halfX, -4, halfZ, "Stone")
+		fill(-halfX, -3, -halfZ, halfX, -1, halfZ, "Dirt")
+		fill(-halfX, 0, -halfZ, halfX, 0, halfZ, "Grass Block")
+		// 2段の崖。下は岩、上は土にする
+		terraces.forEach(({ x, y }, i) => {
+			const bottom = i > 0 ? terraces[i - 1].y : 0
+			fill(x, bottom, -halfZ, halfX, y - 3, halfZ, "Stone")
+			fill(x, y - 2, -halfZ, halfX, y - 1, halfZ, "Dirt")
+			fill(x, y, -halfZ, halfX, y, halfZ, "Grass Block")
+		})
+		// 外周の壁。地面の高さに合わせて上げる
+		for (const [x1, x2, y] of [[-halfX, low.x - 1, 0], [low.x, high.x - 1, low.y], [high.x, halfX, high.y]]) {
+			for (const z of [-halfZ, halfZ]) {
+				fill(x1, y + 1, z, x2, y + 5, z, "Stone Bricks")
+				fill(x1, y + 6, z, x2, y + 6, z, "Light Gray Concrete")
+			}
+		}
+		for (const [x, y] of [[-halfX, 0], [halfX, high.y]]) {
+			fill(x, y + 1, -halfZ, x, y + 5, halfZ, "Stone Bricks")
+			fill(x, y + 6, -halfZ, x, y + 6, halfZ, "Light Gray Concrete")
+		}
+	}
+
+	// 崖 x を上る坂。rise 段を、1段につき run ブロックの長さで上る
+	const slope = (x, z1, z2, y, rise, run, block) => {
+		for (let i = 0; i < rise; i++) {
+			fill(x - run * (rise - i), y + 1, z1, x - 1, y + 1 + i, z2, block)
+		}
+	}
+	const routes = () => {
+		fill(-83, 0, -3, -66, 0, 3, "Gravel")
+		fill(-83, 0, 8, -34, 0, 16, "Gravel")
+		fill(-34, 0, 38, -29, 0, 46, "Gravel")
+		// 1段目への道。戦車も上れる坂、北の階段、南の坂
+		slope(low.x, 10, 18, 0, low.y, 3, "Gravel")
+		slope(low.x, -44, -40, 0, low.y, 1, "Stone Bricks")
+		slope(low.x, 40, 45, 0, low.y, 2, "Gravel")
+		// 2段目への道。戦車も上れる坂は北寄り、正面の階段は司令部の前
+		slope(high.x, -24, -16, low.y, high.y - low.y, 3, "Gravel")
+		slope(high.x, -4, 4, low.y, high.y - low.y, 1, "Stone Bricks")
+		slope(high.x, -44, -40, low.y, high.y - low.y, 1, "Stone Bricks")
+		slope(high.x, 40, 45, low.y, high.y - low.y, 1, "Stone Bricks")
+		fill(low.x, low.y, 10, -7, low.y, 18, "Gravel")
+		fill(low.x, low.y, -24, 20, low.y, -18, "Gravel")
+		// 要塞の南をくぐって裏へ出る地下通路
+		fill(low.x, 0, 29, 26, 4, 33, "Stone Bricks")
+		fill(low.x, 1, 30, 25, 3, 32, "Air")
+		for (let x = low.x + 4; x < 20; x += 8) {
+			fill(x, 4, 31, x, 4, 31, "Glow Lamp")
+		}
+		fill(21, 1, 30, 25, low.y, 32, "Air")
+		for (const z of [30, 31, 32]) {
+			stairs(fill, 21, 1, z, 1, 0, low.y, "Stone Bricks")
+		}
+		// 崖の上の土のう。道の前は開けておく
+		for (const [z1, z2] of [[-34, -30], [-14, -10], [-4, 0], [20, 24], [35, 38]]) {
+			sandbags(fill, low.x + 1, z1, low.x + 1, z2, low.y + 1)
+		}
+		for (const [z1, z2] of [[-37, -33], [-13, -9], [15, 19], [24, 28], [34, 38]]) {
+			sandbags(fill, high.x + 1, z1, high.x + 1, z2, high.y + 1)
+		}
+	}
+
+	// 両チームの基地。座標は、赤の基地の向きで書く
+	const camp = (team) => {
+		const { side } = TEAMS[team]
+		const y = team === "red" ? 0 : high.y
+		const put = (x1, y1, z1, x2, y2, z2, block, blueBlock) => fill(side * x1, y1 + y, z1, side * x2, y2 + y, z2, team === "blue" && blueBlock ? blueBlock : block)
+		const { front, runway: strip, motorPool: pool } = bases.red
+		const inner = at(put, front, 0)
+		inner(-25, 0, -37, 0, 0, 42, "Light Gray Concrete")
+		// 正面の低い壁。車両エリア・中央の門・滑走路の前は開けておく
+		for (const [z1, z2] of [[1 - halfZ, -38], [-14, -6], [6, 27], [43, halfZ - 1]]) {
+			inner(0, 1, z1, 0, 3, z2, "White Concrete")
+			inner(0, 4, z1, 0, 4, z2, "Red Concrete", "Blue Concrete")
+		}
+		hall(inner)
+		const [nx, , nz] = bases.red.supplyNpc
+		put(nx, 1, nz, nx, 1, nz, "Red Concrete", "Blue Concrete")
+		runway(put, strip)
+		const [jx, , jz] = bases.red.jetNpc
+		put(jx - 1, 1, jz, jx + 1, 1, jz, "Yellow Concrete")
+		// 兵舎
+		inner(-23, 0, -48, -11, 0, -40, "Smooth Stone")
+		walls(inner, -23, 1, -48, -11, 4, -40, "Green Concrete")
+		inner(-23, 5, -48, -11, 5, -40, "Green Concrete")
+		inner(-18, 1, -40, -16, 3, -40, "Air")
+		inner(-21, 2, -40, -20, 3, -40, "Glass")
+		inner(-14, 2, -40, -13, 3, -40, "Glass")
+		inner(-17, 4, -44, -17, 4, -44, "Glow Lamp")
+		if (bases[team].motorPool) {
+			motorPool(put, pool)
+			return
+		}
+		// 守り側には車両エリアの代わりに、迎撃用の陣地を置く。レーダーと土のう
+		inner(-23, 0, -34, -6, 0, -18, "Gray Concrete")
+		inner(-18, 1, -30, -14, 2, -26, "White Concrete")
+		inner(-16, 3, -28, -16, 7, -28, "Block of Iron")
+		inner(-16, 8, -31, -16, 11, -25, "White Concrete")
+		inner(-15, 9, -29, -15, 10, -27, "Block of Iron")
+		for (const z of [-33, -23]) {
+			sandbags(inner, -7, z, -7, z + 4)
+		}
+		inner(-22, 1, -21, -20, 2, -20, "Crate")
+		inner(-11, 1, -33, -10, 1, -32, "Hollow Crate")
+	}
+
+	// 砲台の土台。mg は、正面が大きく開いた屋根付きのトーチカにする。bottom はその下の地面
+	const gunBase = ({ type, pos, face }, bottom) => {
+		const [x, y, z] = pos
+		const [fx, , fz] = face || [-1, 0, 0]
+		// a は正面へ、b は横へのずれ
+		const put = (a1, y1, b1, a2, y2, b2, block) => fill(x + fx * a1 + fz * b1, y + y1, z + fz * a1 + fx * b1, x + fx * a2 + fz * b2, y + y2, z + fz * a2 + fx * b2, block)
+		if (type !== "mg") {
+			fill(x - 1, bottom + 1, z - 1, x + 1, y, z + 1, "Gray Concrete")
+			return
+		}
+		fill(x - 2, bottom + 1, z - 2, x + 2, y, z + 2, "Stone Bricks")
+		walls(put, -2, 1, -2, 2, 1, 2, "Gray Concrete")
+		for (const a of [-2, 2]) {
+			for (const b of [-2, 2]) {
+				put(a, 2, b, a, 2, b, "Gray Concrete")
+			}
+		}
+		put(-2, 3, -2, 2, 3, 2, "Gray Concrete")
+		put(2, 1, -1, 2, 1, 1, "Air")
+		put(-2, 1, -1, -2, 1, 1, "Air")
+	}
+
+	// 第1拠点 : 前哨基地。4段の丘。座標は旗を原点として書く
+	const outpostHill = () => {
+		const [cx, top, cz] = outpost.pos
+		OUTPOST_RADII.forEach((r, i) => {
+			for (const [w, d] of hillSpans(r)) {
+				fill(cx - w, i + 1, cz - d, cx + w, i + 1, cz + d, i > 2 ? "Rocky Dirt" : "Grass Block")
+			}
+		})
+		circle(fill, cx, cz, outpost.radius, top, "Andesite Bricks")
+		outpost.guns.forEach((gun) => gunBase(gun, 0))
+		const put = at(fill, cx, cz, top)
+		sandbags(put, -13, 3, -13, 6)
+		sandbags(put, -13, -6, -13, -3)
+		sandbags(put, -4, -12, 0, -12)
+		sandbags(put, 1, 12, 5, 12)
+		sandbags(put, -7, -2, -7, 2)
+		// 指揮所の跡。崩れた壁を残す
+		put(3, 1, -8, 9, 3, -8, "Stone Bricks")
+		put(9, 1, -8, 9, 3, -4, "Stone Bricks")
+		put(5, 2, -8, 6, 3, -8, "Air")
+		put(8, 3, -8, 9, 3, -7, "Air")
+		put(4, 1, -6, 5, 2, -6, "Crate")
+		put(-6, 1, 6, -5, 1, 7, "Crate")
+		const [nx, ny, nz] = outpost.npc
+		put(nx, ny, nz, nx, ny, nz, "White Concrete")
+		// 丘の手前の塹壕。戦車も越えられる深さにする
+		for (const [z1, z2] of [[-34, -22], [-18, -6]]) {
+			fill(-71, 0, z1, -70, 0, z2, "Air")
+			sandbags(fill, -69, z1 + 2, -69, z1 + 6)
+		}
+	}
+
+	// 第2拠点 : 防衛要塞。壁に囲まれた高い台で、四方に門がある
+	const fortress = () => {
+		const [x1, z1, x2, z2] = [-6, 1, 22, 27]
+		const [cx, y, cz] = fort.pos
+		fill(x1, low.y + 1, z1, x2, y - 1, z2, "Stone Bricks")
+		fill(x1, y, z1, x2, y, z2, "Smooth Stone")
+		circle(fill, cx, cz, fort.radius, y, "Stone Bricks")
+		walls(fill, x1, y + 1, z1, x2, y + 3, z2, "Stone Bricks")
+		// 銃眼
+		for (let x = x1 + 6; x <= x2 - 6; x += 3) {
+			fill(x, y + 2, z1, x, y + 2, z1, "Air")
+			fill(x, y + 2, z2, x, y + 2, z2, "Air")
+		}
+		for (let z = z1 + 6; z <= z2 - 6; z += 3) {
+			fill(x1, y + 2, z, x1, y + 2, z, "Air")
+			fill(x2, y + 2, z, x2, y + 2, z, "Air")
+		}
+		// 門と、外の段。西の門は戦車も通れる
+		fill(x1 - 6, low.y + 1, 10, x1 - 1, low.y + 1, 18, "Gravel")
+		fill(x1 - 3, low.y + 2, 10, x1 - 1, y, 18, "Gravel")
+		fill(x1, y + 1, 10, x1, y + 3, 18, "Air")
+		fill(x2 + 1, low.y + 1, 11, x2 + 2, low.y + 1, 17, "Stone Bricks")
+		fill(x2 + 1, low.y + 2, 11, x2 + 1, y, 17, "Stone Bricks")
+		fill(x2, y + 1, 11, x2, y + 3, 17, "Air")
+		for (const [edge, out] of [[z1, -1], [z2, 1]]) {
+			fill(6, low.y + 1, edge + out * 2, 10, low.y + 1, edge + out, "Stone Bricks")
+			fill(6, low.y + 2, edge + out, 10, y, edge + out, "Stone Bricks")
+			fill(6, y + 1, edge, 10, y + 3, edge, "Air")
+		}
+		// 四隅の塔。上に砲台があり、中から階段で上る
+		for (const [tx, tz] of [[x1, z1], [x2 - 4, z1], [x1, z2 - 4], [x2 - 4, z2 - 4]]) {
+			fill(tx, y + 1, tz, tx + 4, y + 3, tz + 4, "Light Gray Concrete")
+		}
+		for (const [x, z] of [[x1, z1], [x1, z1 + 4], [x2, z1], [x2, z1 + 4]]) {
+			fill(x, y + 4, z, x, y + 4, z, SANDBAG)
+		}
+		fort.guns.filter(({ type }) => type === "mg").forEach((gun) => gunBase(gun, y))
+		for (const step of [-1, 0, 1]) {
+			stairs(fill, 1, y + 1, 3 + step, -1, 0, 3, "Stone Bricks")
+			stairs(fill, 1, y + 1, 25 + step, -1, 0, 3, "Stone Bricks")
+			stairs(fill, 15, y + 1, 3 + step, 1, 0, 3, "Stone Bricks")
+			stairs(fill, 20 + step, y + 1, 20, 0, 1, 3, "Stone Bricks")
+		}
+		// 中の遮蔽物
+		sandbags(fill, 2, 12, 2, 16, y + 1)
+		sandbags(fill, 14, 12, 14, 16, y + 1)
+		sandbags(fill, 5, 9, 8, 9, y + 1)
+		sandbags(fill, 8, 19, 11, 19, y + 1)
+		fill(-4, y + 1, 7, -3, y + 2, 7, "Crate")
+		fill(-4, y + 1, 20, -4, y + 1, 21, "Hollow Crate")
+		fill(19, y + 1, 8, 20, y + 2, 8, "Crate")
+		fill(14, y + 1, 25, 15, y + 1, 25, "Crate")
+		fill(fort.pos[0] + fort.npc[0], y, cz + fort.npc[2], fort.pos[0] + fort.npc[0], y, cz + fort.npc[2], "White Concrete")
+	}
+
+	// 第3拠点 : 司令部。黒曜石を挟んだ厚い屋根があり、爆撃だけでは落とせない
+	const headquarters = () => {
+		const [x1, z1, x2, z2] = [50, -12, 74, 12]
+		const [cx, y, cz] = bunker.pos
+		const roof = y + 8
+		fill(x1, high.y + 1, z1, x2, y, z2, "Smooth Stone")
+		circle(fill, cx, cz, bunker.radius, y, "Light Gray Concrete")
+		walls(fill, x1, y + 1, z1, x2, roof - 1, z2, "Gray Concrete")
+		walls(fill, x1, roof - 1, z1, x2, roof - 1, z2, "Blue Concrete")
+		fill(x1, roof, z1, x2, roof, z2, "Obsidian")
+		fill(x1, roof + 1, z1, x2, roof + 1, z2, "Gray Concrete")
+		walls(fill, x1, roof + 2, z1, x2, roof + 2, z2, SANDBAG)
+		// 銃眼
+		for (const x of [53, 65, 69]) {
+			fill(x, y + 2, z1, x + 1, y + 2, z1, "Air")
+		}
+		for (const x of [53, 57, 67]) {
+			fill(x, y + 2, z2, x + 1, y + 2, z2, "Air")
+		}
+		for (const z of [-9, -6, 5, 8]) {
+			fill(x1, y + 2, z, x1, y + 2, z + 1, "Air")
+			fill(x2, y + 2, z, x2, y + 2, z + 1, "Air")
+		}
+		// 四方の入口と、外の段
+		for (const [x, out] of [[x1, -1], [x2, 1]]) {
+			fill(x, y + 1, -2, x, y + 3, 2, "Air")
+			fill(x + out, high.y + 1, -2, x + out * 2, high.y + 1, 2, "Stone Bricks")
+			fill(x + out, y, -2, x + out, y, 2, "Stone Bricks")
+		}
+		for (const [z, out, x] of [[z1, -1, 56], [z2, 1, 61]]) {
+			fill(x, y + 1, z, x + 3, y + 3, z, "Air")
+			fill(x, high.y + 1, z + out, x + 3, high.y + 1, z + out * 2, "Stone Bricks")
+			fill(x, y, z + out, x + 3, y, z + out, "Stone Bricks")
+		}
+		// 柱・仕切り・荷物
+		for (const x of [57, 67]) {
+			for (const z of [-6, 6]) {
+				fill(x, y + 1, z, x, roof - 1, z, "Block of Iron")
+				fill(x, roof - 1, z + Math.sign(z), x, roof - 1, z + Math.sign(z), "Glow Lamp")
+			}
+		}
+		for (const z of [-11, 8]) {
+			fill(54, y + 1, z, 54, y + 3, z + 3, "Stone Bricks")
+			fill(70, y + 1, z, 70, y + 3, z + 3, "Stone Bricks")
+		}
+		sandbags(fill, 55, -2, 55, 2, y + 1)
+		sandbags(fill, 69, -2, 69, 2, y + 1)
+		sandbags(fill, 60, -7, 64, -7, y + 1)
+		sandbags(fill, 60, 7, 64, 7, y + 1)
+		fill(52, y + 1, -10, 53, y + 2, -10, "Crate")
+		fill(52, y + 1, 10, 52, y + 1, 11, "Hollow Crate")
+		fill(66, y + 1, 10, 67, y + 1, 10, "Crate")
+		fill(65, y + 1, -10, 66, y + 1, -9, "Blue Concrete")
+		fill(cx + bunker.npc[0], y, cz + bunker.npc[2], cx + bunker.npc[0], y, cz + bunker.npc[2], "White Concrete")
+		// 屋上へ上がる、北の外階段
+		for (const z of [z1 - 2, z1 - 1]) {
+			stairs(fill, 64, high.y + 1, z, 1, 0, 11, "Stone Bricks")
+		}
+		fill(73, roof + 2, z1, 74, roof + 2, z1, "Air")
+		bunker.guns.forEach((gun) => gunBase(gun, gun.pos[1] > roof ? roof + 1 : high.y))
+		// 屋上の通信塔
+		fill(53, roof + 2, 8, 53, roof + 11, 8, "Block of Iron")
+		fill(52, roof + 6, 8, 54, roof + 6, 8, "White Concrete")
+		fill(53, roof + 12, 8, 53, roof + 13, 8, "Red Concrete")
+		// 前庭と裏庭の土のう
+		for (const [x, z] of [[47, -6], [47, 4], [78, -7], [78, 3]]) {
+			sandbags(fill, x, z, x, z + 3, high.y + 1)
+		}
+	}
+
+	ground()
+	routes()
+	camp("red")
+	camp("blue")
+	outpostHill()
+	fortress()
+	headquarters()
+	scatter(fill, HQ_AREAS.plain)
+	scatter(at(fill, 0, 0, low.y), HQ_AREAS.low)
+	scatter(at(fill, 0, 0, high.y), HQ_AREAS.high)
+	points.forEach(flagStand)
+	return jobs
+}
+const OUTPOST_RADII = [20, 18, 16, 14]
+// 要塞の平地に置く物 [x, z]。飛び立つ機体の通り道（z 26 から 44）には、高い物を置かない
+const HQ_AREAS = {
+	plain: {
+		sandbags: [[-70, -5], [-76, 5], [-62, 18], [-34, 29], [-64, 30], [-48, 36], [-28, -38], [-40, -44], [-33, 22], [-74, 28]],
+		rocks: [[-79, -41], [-64, 3], [-66, 20], [-22, -26], [-60, -46], [-28, 21], [-54, 28], [-74, -44]],
+		trucks: [[-56, 3]],
+		trees: [[-79, -35], [-72, 20], [-48, 21], [-22, 23], [-68, -40], [-50, -46], [-30, -46], [-23, 5], [-60, 47], [-40, 47], [-78, 47]],
+		containers: [[-82, -47, "Orange Concrete"], [-80, 18, "Green Concrete", "Orange Concrete"], [-58, 20, "Blue Concrete"]],
+		houses: [[-44, 18, -35, 26, 1, "Bricks", true]],
+	},
+	low: {
+		sandbags: [[-10, -12], [4, -13], [14, -9], [-6, -30], [14, -38], [25, -9], [27, 14], [0, 38], [14, 43]],
+		rocks: [[-8, -27], [18, -32], [27, 7], [-6, -47], [28, 21], [-16, 22], [6, -8], [-16, -7]],
+		trucks: [[6, -29]],
+		trees: [[-8, -38], [14, -28], [28, -32], [22, -47], [-8, 47], [8, 47], [24, 47], [31, 10]],
+		houses: [[2, -47, 11, -38, 1, "Bricks", true]],
+	},
+	high: {
+		sandbags: [[40, -30], [51, -32], [66, -24], [64, 21], [50, 20], [78, 14], [56, 36], [42, 32]],
+		rocks: [[41, -38], [70, -33], [57, 23], [80, -26], [40, 22], [79, 20]],
+		trees: [[48, -44], [62, -46], [78, -38], [70, 22], [42, 47], [58, 47], [72, 47], [46, -27]],
+		containers: [[60, -40, "Green Concrete", "Blue Concrete"], [72, -47, "Gray Concrete"], [62, -30, "Orange Concrete"]],
+	},
+}
+
 // ============================================================================
 // 13. 建築（数tickに分けて進める）
 // ============================================================================
 const CHUNK = 32
 const builder = {
 	running: false,
+	target: null, // 建てている戦場
 	jobs: [],
 	next: 0,
 	pieces: [], // いまの作業を、1回の命令で置ける大きさに切り分けた残り
@@ -2277,8 +3039,7 @@ const builder = {
 	rectsPerTick: 0,
 	failures: 0,
 	by: null, // 建築を始めた管理者。遠い場所を読み込ませるため、作業場所の上空へ連れていく
-	plan: null, // 確認待ちの建築 { word, origin, until }
-	place: null, // 前に建てた場所。!buildwar で同じ場所に建て直すのに使う
+	plan: null, // 確認待ちの建築 { target, word, origin, until }
 	waitTicks: 0,
 	saidPercent: 0,
 	percent: () => Math.floor((builder.next / Math.max(1, builder.jobs.length)) * 100),
@@ -2313,11 +3074,11 @@ const splitRect = ({ from, to }, limit) => {
 	return pieces
 }
 // 読み込みの単位（32ブロック四方）で切り分け、同じ場所の作業を1つの組にまとめる。順番は同じ場所の中で保たれる
-const groupJobs = (plan) => {
+const groupJobs = (plan, [ox, oy, oz]) => {
 	const groups = new Map()
 	for (const [x1, y1, z1, x2, y2, z2, block] of plan) {
-		const lo = [OX + x1, OY + y1, OZ + z1]
-		const hi = [OX + x2, OY + y2, OZ + z2]
+		const lo = [ox + x1, oy + y1, oz + z1]
+		const hi = [ox + x2, oy + y2, oz + z2]
 		const [cx1, cy1, cz1] = lo.map((v) => Math.floor(v / CHUNK))
 		const [cx2, cy2, cz2] = hi.map((v) => Math.floor(v / CHUNK))
 		for (let cx = cx1; cx <= cx2; cx++) {
@@ -2342,9 +3103,20 @@ const groupJobs = (plan) => {
 }
 
 const groundUnder = (id) => api.getBlockCoordinatesPlayerStandingOn(id)[0] || api.getPosition(id).map((v, i) => Math.floor(v) - (i === 1 ? 1 : 0))
-// !buildwar は前に建てた場所（初めてなら CFG.map.origin）に、!buildwar here は足元の地面に建てる。どちらも2回目の入力で始まる
-const requestBuild = (id, now, typed) => {
+// 建てる場所。here なら足元の地面、そうでなければ前に建てた場所。初めてなら設定の場所（要塞は、戦場からのずれ）
+const buildPlace = (target, id, word) => {
+	const { origin, offset } = target.map
+	return word === "here" ? groundUnder(id) : target.place || (offset ? FIELDS.war.origin.map((v, i) => v + offset[i]) : origin)
+}
+// その場所に建てると重なってしまう、もう一方の戦場
+const overlappedField = (target, origin) =>
+	Object.values(FIELDS).find((other) => other !== target && other.ready &&
+		Math.abs(origin[0] - other.origin[0]) <= target.map.halfX + other.map.halfX + 10 &&
+		Math.abs(origin[2] - other.origin[2]) <= target.map.halfZ + other.map.halfZ + 10)
+// !buildwar と !buildhq。どちらも、同じ命令を2回入力すると始まる
+const requestBuild = (target) => (id, now, typed) => {
 	const word = typed.toLowerCase() === "here" ? "here" : ""
+	const command = target.command + (word ? " " + word : "")
 	if (!isAdmin(id)) {
 		say(id, "この命令は管理者だけが使えます。CFG.admins に名前を追加してください", "#ff8f8f")
 		return
@@ -2357,29 +3129,39 @@ const requestBuild = (id, now, typed) => {
 		say(id, "試合中は建築できません。!warend で試合を終えてから入力してください", "#ffcf6b")
 		return
 	}
+	if (target !== FIELDS.war && !isReady()) {
+		say(id, `先に !buildwar${FIELDS.war.place ? "" : " here"} で、ロビーのある戦場を建築してください`, "#ffcf6b")
+		return
+	}
 	const { plan } = builder
-	if (!plan || plan.word !== word || now > plan.until) {
-		const origin = word === "here" ? groundUnder(id) : builder.place || CFG.map.origin
-		const { halfX, halfZ, clearHeight, digDepth } = CFG.map
-		builder.plan = { word, origin, until: now + 30000 }
+	if (!plan || plan.target !== target || plan.word !== word || now > plan.until) {
+		const origin = buildPlace(target, id, word)
+		const { halfX, halfZ, clearHeight, digDepth, lobby } = target.map
+		const other = overlappedField(target, origin)
+		builder.plan = null
+		if (other) {
+			say(id, `${other.name}（x ${other.origin[0]}, z ${other.origin[2]} が中心）と重なるため、ここには建てられません。もっと離れた場所を使ってください`, "#ff8f8f")
+			return
+		}
+		builder.plan = { target, word, origin, until: now + 30000 }
 		const range = (i, below, above) => `${origin[i] - below} から ${origin[i] + above}`
-		say(id, `x ${range(0, halfX, halfX)}、z ${range(2, halfZ, halfZ)}、高さ ${range(1, digDepth, clearHeight)} と、上空のロビーを作り替えます。この中の今のブロックは消えます`, "#ffcf6b")
-		say(id, `よければ30秒以内に、もう一度 !buildwar${word ? " " + word : ""} と入力してください`, "#ffcf6b")
-		if (!word && !builder.place) {
+		say(id, `${target.name}を建てます。x ${range(0, halfX, halfX)}、z ${range(2, halfZ, halfZ)}、高さ ${range(1, digDepth, clearHeight)}${lobby ? " と、上空のロビー" : ""}を作り替えます。この中の今のブロックは消えます`, "#ffcf6b")
+		say(id, `よければ30秒以内に、もう一度 ${command} と入力してください`, "#ffcf6b")
+		if (!word && !target.place && !target.map.offset) {
 			const [x, y, z] = groundUnder(id)
 			say(id, `あなたの足元の地面は x ${x}, y ${y}, z ${z} です。ここを戦場の中心と地面の高さにするなら !buildwar here を使ってください`)
 		}
 		return
 	}
-	setOrigin(plan.origin)
-	Object.assign(builder, { running: true, by: id, jobs: groupJobs(createPlan()).flat(), next: 0, pieces: [], rectBlocks: CFG.build.rectBlocks, rectsPerTick: CFG.build.rectsPerTick, failures: 0, waitTicks: 0, saidPercent: 0, plan: null })
-	saveBuiltPlace(0)
-	forgetDamage()
+	forgetDamage(target)
+	setOrigin(target, plan.origin)
+	Object.assign(builder, { running: true, target, by: id, jobs: groupJobs(target.createPlan(), target.origin).flat(), next: 0, pieces: [], rectBlocks: CFG.build.rectBlocks, rectsPerTick: CFG.build.rectsPerTick, failures: 0, waitTicks: 0, saidPercent: 0, plan: null })
+	saveBuiltPlace(target, 0)
 	removeNpcs()
-	flags.forEach((flag) => (flag.painted = ""))
+	repaintFlags()
 	callVehicle("dismissJet", id)
 	hoverBuilder(id)
-	announce("戦場の建築を始めます", "#ffd27a", "trumpetNote1")
+	announce(`${target.name}の建築を始めます`, "#ffd27a", "trumpetNote1")
 }
 // 建築する管理者を、作業場所の上空に浮かせておく
 const hoverBuilder = (id) => api.setClientOptions(id, { invincible: true, gravityMultiplier: 0 })
@@ -2431,7 +3213,7 @@ const tickBuilder = (now) => {
 	const percent = builder.percent()
 	if (percent >= builder.saidPercent + 20 && percent < 100) {
 		builder.saidPercent = percent
-		api.broadcastMessage(`戦場を建築中 ${percent}%`, { color: "#d8e4ee" })
+		api.broadcastMessage(`${builder.target.name}を建築中 ${percent}%`, { color: "#d8e4ee" })
 	}
 	if (builder.next >= builder.jobs.length) {
 		finishBuild(now)
@@ -2450,36 +3232,38 @@ const loadPlace = (job) => {
 	if (builder.by && api.isAlive(builder.by) && builder.waitTicks % 5 === 1) {
 		const x = Math.floor(job.from[0] / CHUNK) * CHUNK + CHUNK / 2
 		const z = Math.floor(job.from[2] / CHUNK) * CHUNK + CHUNK / 2
-		api.setPosition(builder.by, x, clamp(job.from[1] + 20, OY + CFG.map.clearHeight + 2, OY + CFG.map.lobby.y - 3), z)
+		const { origin, map } = builder.target
+		api.setPosition(builder.by, x, clamp(job.from[1] + 20, origin[1] + map.clearHeight + 2, origin[1] + (map.lobby ? map.lobby.y - 3 : map.clearHeight + 8)), z)
 		api.setVelocity(builder.by, 0, 0, 0)
 	}
 	if (builder.waitTicks === 400 && builder.by) {
-		say(builder.by, "この場所の読み込みを待っています。続くときは World Code を保存し直してから、もう一度 !buildwar を試してください", "#ffcf6b")
+		say(builder.by, "この場所の読み込みを待っています。続くときは World Code を保存し直してから、もう一度 " + builder.target.command + " を試してください", "#ffcf6b")
 	}
 }
 // 建てた場所の記録（版,x,y,z）。版 0 は建築の途中
-const saveBuiltPlace = (version) => {
-	match.ready = version === MAP_VERSION
-	builder.place = [OX, OY, OZ]
-	safe(() => api.setLobbyDbValue(DB_BUILT, [version, OX, OY, OZ].join(",")))
+const saveBuiltPlace = (target, version) => {
+	target.ready = version === target.version
+	target.place = target.origin
+	safe(() => api.setLobbyDbValue(target.dbBuilt, [version, ...target.origin].join(",")))
 }
-const loadBuiltPlace = () => {
-	const saved = String(safe(() => api.getLobbyDbValue(DB_BUILT), null)).split(",").map(Number)
-	const version = saved[0]
+const loadBuiltPlace = (target) => {
+	const saved = String(safe(() => api.getLobbyDbValue(target.dbBuilt), null)).split(",").map(Number)
 	const origin = saved.slice(1)
 	if (origin.length === 3 && origin.every(Number.isInteger)) {
-		setOrigin(origin)
-		builder.place = origin
-		match.ready = version === MAP_VERSION
+		setOrigin(target, origin)
+		target.place = target.origin
+		target.ready = saved[0] === target.version
 	}
 }
 const finishBuild = () => {
+	const { target } = builder
 	if (builder.by && api.playerIsInGame(builder.by)) {
 		safe(() => api.setClientOptionToDefault(builder.by, "gravityMultiplier"))
 	}
-	Object.assign(builder, { running: false, jobs: [], next: 0 })
-	saveBuiltPlace(MAP_VERSION)
-	announce("戦場が完成しました。ロビーへ移動します", "#ffd27a", "levelup")
+	Object.assign(builder, { running: false, target: null, jobs: [], next: 0 })
+	saveBuiltPlace(target, target.version)
+	showVotes()
+	announce(target === FIELDS.war ? "戦場が完成しました。ロビーへ移動します" : "要塞が完成しました。モード投票で「司令部攻防戦」を選べます", "#ffd27a", "levelup")
 	for (const id of api.getPlayerIds()) {
 		safe(() => enterLobby(id))
 	}
@@ -2500,14 +3284,16 @@ const PLAYER_OPTIONS = {
 const setUpPlayer = (id, now) => {
 	const profile = loadProfile(id)
 	api.setClientOptions(id, PLAYER_OPTIONS)
+	resetSpectatorView(id) // 観戦中に World Code が保存し直されたときの後始末
 	markShopChoice(id, SHOP_CLASS, CLASSES, profile.classId)
 	markShopChoice(id, SHOP_SPAWN, SPAWN_CHOICES, profile.spawn)
 	showTitleShop(id)
-	if (!match.ready) {
+	if (!isReady()) {
 		return
 	}
 	if (playing()) {
-		joinMatch(id, smallerTeam(), now)
+		const team = smallerTeam()
+		joinMatch(id, mode.joinTeam ? mode.joinTeam(team) : team, now)
 	} else {
 		enterLobby(id)
 		say(id, "MODERN WARFARE へようこそ。3人のNPC か Bキーのショップで、モード投票・兵科・称号を選べます", "#ffd27a")
@@ -2518,8 +3304,11 @@ const startUp = (now) => {
 	started = true
 	safe(createShops)
 	removeOldNpcs(now)
-	loadBuiltPlace()
-	loadDamage()
+	for (const target of Object.values(FIELDS)) {
+		loadBuiltPlace(target)
+		loadDamage(target)
+	}
+	showVotes()
 	for (const id of api.getPlayerIds()) {
 		safe(() => setUpPlayer(id, now))
 	}
@@ -2533,9 +3322,9 @@ const everySecond = (now) => {
 	} else if (now >= match.endsAt) {
 		returnToLobby()
 	}
-	if (match.ready) {
+	if (isReady()) {
 		safe(() => updateNpcs(now))
-		flags.forEach((flag) => safe(() => paintFlag(flag)))
+		field.flags.forEach((flag) => safe(() => paintFlag(flag)))
 		safe(() => planRepairs(now))
 	}
 	if (npcsDirty || now - npcsSavedAt > 60000) {
@@ -2565,6 +3354,11 @@ const warTick = () => {
 			waitingDeploy.delete(id)
 		} else if (api.isAlive(id)) {
 			safe(() => deploy(id, now))
+		}
+	}
+	for (const [id, state] of spectators) {
+		if (!state.ready) {
+			safe(() => updateSpectator(id))
 		}
 	}
 	for (const [id, profile] of profiles) {
@@ -2636,15 +3430,17 @@ const COMMANDS = {
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank   降りるときは !eject")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
+		say(id, "司令部攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで使い、2番目のスロットか !eject で離れます")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
 		if (isAdmin(id)) {
-			say(id, "管理者: !buildwar here 足元に戦場を建築   !warstart すぐ開始   !warend 試合を終える")
+			say(id, "管理者: !buildwar here 足元に戦場を建築   !buildhq 司令部攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える")
 		}
 	},
-	"!buildwar": requestBuild,
+	"!buildwar": requestBuild(FIELDS.war),
+	"!buildhq": requestBuild(FIELDS.hq),
 	"!warstart": adminOnly((id, now) => {
-		if (!match.ready || match.phase !== "lobby") {
-			say(id, match.ready ? "もう試合中です" : `先に !buildwar${builder.place ? "" : " here"} で戦場を建築してください`, "#ffcf6b")
+		if (!isReady() || match.phase !== "lobby") {
+			say(id, isReady() ? "もう試合中です" : `先に !buildwar${FIELDS.war.place ? "" : " here"} で戦場を建築してください`, "#ffcf6b")
 		} else {
 			startMatch(now)
 		}
@@ -2675,6 +3471,7 @@ onPlayerLeave = (playerId) => {
 	saveProfile(playerId)
 	profiles.delete(playerId)
 	waitingDeploy.delete(playerId)
+	spectators.delete(playerId)
 	Object.values(desks).forEach((desk) => desk.lost(playerId, false))
 	if (votes.delete(playerId)) {
 		showVotes()
@@ -2738,15 +3535,19 @@ onPlayerAttemptAltAction = (playerId, x, y, z, block, targetEId) => {
 }
 
 onRespawnRequest = (playerId) => {
-	if (!match.ready) {
+	if (!isReady()) {
 		return
 	}
 	return safe(() => {
 		if (!playing() || !teamOf[playerId]) {
 			return lobbySpawn()
 		}
+		noteDeath(playerId)
+		if (spectators.has(playerId) || (mode.canRespawn && !mode.canRespawn(playerId))) {
+			return startSpectating(playerId)
+		}
 		waitingDeploy.add(playerId)
-		return mode.spawnPoint(playerId) || baseSpawn(teamOf[playerId])
+		return spawnFor(playerId)
 	}, lobbySpawn())
 }
 
@@ -2763,6 +3564,7 @@ onAttemptKillPlayer = (killedPlayer) => {
 			endShield(killedPlayer)
 			callVehicle("leaveVehicle", killedPlayer) // 預けていた持ち物が戻ってから消す
 			disarm(killedPlayer) // 買った物資は預かり、復活したときに返す
+			noteDeath(killedPlayer)
 		})
 	}
 }

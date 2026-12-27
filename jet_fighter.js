@@ -1,5 +1,5 @@
 // ============================================================================
-// Bloxd.io World Code : 戦闘機・対地攻撃機・輸送機・主力戦車
+// Bloxd.io World Code : 戦闘機・対地攻撃機・輸送機・主力戦車・固定砲台
 //
 // 使い方 : World Code（F8）の「一番下」に、このファイルをまるごと貼り付ける。
 //          既存の tick / onPlayerChat などがあっても上書きせず、先に既存側を
@@ -7,6 +7,7 @@
 // 召喚   : !jet（!jet stealth）ステルス戦闘機   !jet attacker 対地攻撃機
 //          !jet transport（!transport）輸送機   !tank 主力戦車
 // 降りる : !eject または専用のスロット。空中なら、脱出してグライダーで降りる
+// 砲台   : 対空砲・対戦車砲・重機関銃は、司令部攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
 //          試合情報の表示が自動で有効になる。単体でもそのまま動く
 // ============================================================================
@@ -143,6 +144,20 @@ const CFG = {
 		],
 	},
 
+	// --- 固定砲台（司令部攻防戦で、守り側の陣地に置かれる） ---
+	turret: {
+		rebuildSec: 60, // 壊されてから、自動で直るまでの秒数
+		bulletDamageMult: 0.35, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
+		repairPerSec: 5, // しばらく撃たれていない砲台が、1秒に回復するHP
+		repairDelayMs: 15000, // 最後に撃たれてから、回復が始まるまでの時間
+		// 対空砲。airMult は航空機に当てたときの倍率
+		aa: { hp: 180, damage: 5, airMult: 2.4, intervalMs: 90, range: 200, hitRadius: 1.8, spread: 0.012 },
+		// 対戦車砲。tankMult は戦車に当てたときの倍率
+		at: { hp: 200, damage: 85, tankMult: 2.2, radius: 3.5, breakRadius: 1.5, knockback: 10, speed: 130, gravity: 6, range: 190, cooldownMs: 4000 },
+		// 重機関銃トーチカ
+		mg: { hp: 150, damage: 8, intervalMs: 90, range: 110, hitRadius: 1, spread: 0.014 },
+	},
+
 	// --- 運用 ---
 	maxJets: 10, // 同時に存在できる航空機の数
 	maxProjectiles: 20, // 同時に飛べるミサイルと爆弾の合計（1発につきメッシュ1個）
@@ -205,6 +220,14 @@ const COMMANDER_TOOLS = [
 	TANK_EXIT_TOOL,
 	VIEW_TOOL,
 ]
+// 固定砲台の操作。どれも 1:撃つ 2:離れる 3:視点切替
+const turretTools = (weapon) => [
+	weapon,
+	{ act: "leave", item: "Cotton", name: "砲台を離れる", desc: "砲台から降りる。砲台はその場に残り、味方がまた使える" },
+	VIEW_TOOL,
+]
+const OPEN_VIEWS = [{ name: "標準", zoom: 7, lift: 1.6 }, { name: "照準器", zoom: 0, lift: 0 }] // 照準器では、自分の砲台は自分にだけ見えなくなる
+const BUNKER_VIEWS = [OPEN_VIEWS[1], OPEN_VIEWS[0]] // トーチカの中は狭いので、照準器を先にする
 
 const airModes = (c) => [
 	{ name: "HOVER", speed: c.hoverSpeed, color: "#8fe388", engineVol: 0.25, engineRate: 0.7 },
@@ -237,7 +260,9 @@ const WEAPONS = {
 	shell: {
 		label: "主砲", lifeMs: 6000, blast: 1.5, damage: CFG.tank.cannonDamage, radius: CFG.tank.cannonRadius,
 		knockback: CFG.tank.cannonKnockback, breakRadius: CFG.tank.cannonBreakRadius, gravity: CFG.tank.cannonGravity, cooldownMs: CFG.tank.cannonCooldownMs, glowing: true,
+		speed: CFG.tank.cannonSpeed, range: CFG.tank.cannonRange,
 	},
+	fieldGun: { label: "対戦車砲", lifeMs: 5000, blast: 1.2, glowing: true, ...CFG.turret.at },
 }
 
 // 機関砲。exact なら、画面中央が指す壁や地面までの距離を測って弾を合わせる
@@ -259,6 +284,8 @@ const GUNS = {
 		damage: CFG.tank.mgDamage, intervalMs: CFG.tank.mgIntervalMs, range: CFG.tank.mgRange, hitRadius: 1.1, spread: 0.01, exact: true,
 		sound: "rifle_shot_01", volume: 0.5, rate: 0.8, hear: 110, tracer: [0.24, 0.32],
 	},
+	antiAir: { ...CFG.turret.aa, exact: true, sound: "submachine_shot_03", volume: 0.55, rate: 0.75, hear: 140, tracer: [0.3, 0.4] },
+	nest: { ...CFG.turret.mg, exact: true, sound: "rifle_shot_01", volume: 0.5, rate: 0.9, hear: 110, tracer: [0.24, 0.32] },
 }
 
 // 機体の部品。ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]。
@@ -323,9 +350,23 @@ const TANK_PARTS = [
 	{ key: "cupola", mount: "turret", size: [0.9, 0.28, 0.9], pos: [-0.6, 0.86, -0.5], rot: [0, 45 * DEG, 0], color: STEEL },
 	{ key: "mg", mount: "mg", size: [0.15, 0.17, 1.8], pos: [0, 0, 0.95], color: TRACK_BLACK },
 ]
-const TURRET_AT = [0, 1.36, -0.1] // 車体から見た、砲塔の回転の中心
-const GUN_AT = [0, 0.4, 0] // 砲塔から見た、主砲の付け根
-const MG_AT = [-0.6, 1.14, -0.5] // 砲塔から見た、重機関銃の付け根
+// 台の位置。turret は車体から見た砲塔の回転の中心、gun と mg は砲塔から見た主砲と重機関銃の付け根
+const TANK_MOUNTS = { turret: [0, 1.36, -0.1], gun: [0, 0.4, 0], mg: [-0.6, 1.14, -0.5] }
+// 固定砲台。射手が回転の中心にいて、向きが変わっても体は動かない。座標の原点は足元の地面
+const AA_PARTS = [
+	{ key: "cradle", mount: "turret", size: [2, 1.05, 1.1], pos: [0, 0.525, 0.35], color: OLIVE },
+	{ key: "barrelR", mount: "gun", size: [0.2, 0.2, 3.5], pos: [0.78, 0, 1.45], color: TRACK_BLACK },
+	{ key: "barrelL", mount: "gun", size: [0.2, 0.2, 3.5], pos: [-0.78, 0, 1.45], color: TRACK_BLACK },
+]
+const AT_PARTS = [
+	{ key: "axle", mount: "turret", size: [2.4, 0.84, 0.8], pos: [0.1, 0.44, 0.75], color: TRACK_BLACK },
+	{ key: "shield", mount: "turret", size: [2.3, 0.95, 0.12], pos: [0.1, 1.1, 1.2], rot: [-10 * DEG, 0, 0], color: OLIVE },
+	{ key: "barrel", mount: "gun", size: [0.28, 0.28, 4.4], pos: [0, 0, 1.6], rot: [0, 0, 45 * DEG], color: OLIVE_DARK },
+]
+const MG_PARTS = [
+	{ key: "shield", mount: "turret", size: [1.1, 1.3, 0.12], pos: [0, 0.65, 1.1], color: OLIVE },
+	{ key: "gun", mount: "gun", size: [0.2, 0.24, 2], pos: [0, 0, 0.7], color: TRACK_BLACK },
+]
 const TANK_LENGTH = 5.9 // 前後の接地点の間隔
 const TANK_WIDTH = 3.3
 // 地面と壁を調べる点 [右, 前]。1ブロックの柱も見落とさない間隔で、外周に並べる
@@ -340,7 +381,16 @@ const TRACK_POINTS = [
 //   parkedY    駐機中の、地面から中心までの高さ     core  爆発や煙の中心
 //   hit        当たり判定の箱 { at 中心, half 半分の長さ }     exits  地上で降りる場所の候補
 //   flare      ダメージを軽減する装備     waitForCrew  乗っても、操縦士が加速するまで離陸しない
+//   ground     地上の兵器     fixed  動かない砲台     mountAt  砲塔や砲身が回る中心     cannon  単発の砲
 const AIR_FLARE = { label: "フレア", durationMs: CFG.flareDurationMs, cooldownMs: CFG.flareCooldownMs, mult: CFG.flareDamageMult }
+// 固定砲台に共通の形。fixed は動かず、だれも乗っていなくても消えない
+const turretType = (info, crew) => ({
+	noun: info.name, group: "turret", ground: true, fixed: true, scale: 1, bulletMult: CFG.turret.bulletDamageMult,
+	parkedY: 0, core: [0, 0.9, 0], hit: [{ at: [0, 0.95, 0.1], half: [1.15, 0.95, 1.25] }],
+	exits: [[0, 0, -3.2], [0, 0, -2], [2.2, 0, -1.6], [-2.2, 0, -1.6], [2.4, 0, 0], [-2.4, 0, 0]],
+	...info,
+	crew: [{ role: "射手", seat: [0, 1.6, 0], firstSlot: 0, ...crew }],
+})
 const PASSENGER_SEATS = [[0.6, 0.35, 1.7], [-0.6, 0.35, 0.9], [0.6, 0.35, -0.4], [-0.6, 0.35, -1.2], [0.6, 0.35, -2.5]]
 const TYPES = {
 	stealth: {
@@ -386,7 +436,7 @@ const TYPES = {
 	},
 	tank: {
 		name: "主力戦車", noun: "戦車", command: "!tank", group: "tank", ground: true, scale: 1, hp: CFG.tank.hp, bulletMult: CFG.tank.bulletDamageMult,
-		parts: TANK_PARTS, parkedY: 0, core: [0, 1.1, 0],
+		parts: TANK_PARTS, mountAt: TANK_MOUNTS, parkedY: 0, core: [0, 1.1, 0], cannon: { shell: WEAPONS.shell, muzzle: [0, 0, 5.7] },
 		hit: [{ at: [0, 0.8, 0.1], half: [1.85, 0.85, 3.4] }, { at: [0, 1.95, -0.3], half: [1.35, 0.75, 1.7] }],
 		flare: { label: "スモーク", durationMs: CFG.tank.smokeMs, cooldownMs: CFG.tank.smokeCooldownMs, mult: CFG.tank.smokeDamageMult },
 		exits: [[2.7, 0, 0], [-2.7, 0, 0], [0, 0, -4.2], [0, 0, 4.4], [2.7, 0, 2.5], [-2.7, 0, 2.5]],
@@ -403,6 +453,30 @@ const TYPES = {
 			},
 		],
 	},
+	aa: turretType({
+		name: "対空砲", hp: CFG.turret.aa.hp, parts: AA_PARTS, mountAt: { turret: [0, 0, 0], gun: [0, 1.3, 0.3] },
+		aim: { turn: 4.5, low: -0.2, high: 1.45 }, status: "航空機に特効",
+	}, {
+		tools: turretTools({ act: "gun", item: "Ammo", name: "35mm対空機関砲", desc: "右クリック長押しで連射。航空機に大ダメージ" }),
+		views: OPEN_VIEWS, viewSet: "turret", gun: GUNS.antiAir, muzzles: [[0.78, 0, 3.3], [-0.78, 0, 3.3]], gunMount: "gun",
+		guide: ["対空砲につきました。飛んでいる敵機に照準を合わせ、右クリック長押しで連射します", "1:撃つ 2:離れる（右クリック）。3キーで視点切替。!eject でも離れます"],
+	}),
+	at: turretType({
+		name: "対戦車砲", hp: CFG.turret.at.hp, parts: AT_PARTS, mountAt: { turret: [0, 0, 0], gun: [0.6, 1.12, 0.6] },
+		aim: { turn: 1.8, low: -0.45, high: 0.35 }, cannon: { shell: WEAPONS.fieldGun, muzzle: [0, 0, 3.9] },
+	}, {
+		tools: turretTools({ act: "cannon", item: "Siege Core", name: "対戦車砲", desc: "右クリックで発射。戦車に大ダメージ。装填に4秒かかる" }),
+		views: OPEN_VIEWS, viewSet: "turret",
+		guide: ["対戦車砲につきました。敵の戦車に照準を合わせ、右クリックで撃ちます。装填に時間がかかります", "1:撃つ 2:離れる（右クリック）。3キーで視点切替。!eject でも離れます"],
+	}),
+	mg: turretType({
+		name: "重機関銃", hp: CFG.turret.mg.hp, parts: MG_PARTS, mountAt: { turret: [0, 0, 0], gun: [0, 1.28, 0.6] },
+		aim: { turn: 9, low: -0.6, high: 0.6 }, status: "歩兵の足止め向け",
+	}, {
+		tools: turretTools({ act: "gun", item: "Ammo", name: "重機関銃", desc: "右クリック長押しで連射" }),
+		views: BUNKER_VIEWS, viewSet: "bunker", exposed: true, gun: GUNS.nest, muzzles: [[0, 0, 1.75]], gunMount: "gun",
+		guide: ["重機関銃につきました。銃眼から、右クリック長押しで連射します", "1:撃つ 2:離れる（右クリック）。3キーで視点切替。!eject でも離れます"],
+	}),
 }
 
 const EYE_HEIGHT = 1.5
@@ -444,7 +518,8 @@ const TANK_BUTTONS = [
 // ============================================================================
 // 2. 状態
 // ============================================================================
-const jets = new Set() // 出ている機体と戦車。state は parked / active / wreck / removed
+const jets = new Set() // 出ている機体・戦車・砲台。state は parked / active / wreck / removed
+let turretSites = [] // 固定砲台の置き場所 { type, pos, yaw, team, jet, rebuildAt }
 const riders = new Map() // プレイヤーID -> 乗員 { pid, jet, index, crew, ... }
 const partJet = new Map() // メッシュID -> 機体
 const projectiles = new Set() // 飛んでいる弾と爆弾
@@ -891,7 +966,7 @@ const setPartInteraction = (jet, id) => {
 		api.setTargetedPlayerSettingForEveryone(id, "canAttack", jet.state !== "wreck", true)
 		api.setTargetedPlayerSettingForEveryone(id, "interactable", open, true)
 		if (open) {
-			api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", jet.type.noun + "に乗る", true)
+			api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", jet.type.noun + (jet.type.fixed ? "を使う" : "に乗る"), true)
 		}
 		for (const m of crewOf(jet)) {
 			api.setOtherEntitySettings(m.pid, id, { canAttack: false, interactable: false })
@@ -957,7 +1032,7 @@ const removeJet = (jet) => {
 	for (const m of crewOf(jet)) {
 		releaseRider(m, "none", api.now()) // 残っている乗員がいれば、必ず先に解放する
 	}
-	if (jets.delete(jet) && jet.state !== "wreck") {
+	if (jets.delete(jet) && jet.state !== "wreck" && !jet.type.fixed) {
 		askWar("onWarJetLost", jet.owner, false, jet.type.group)
 	}
 	jet.state = "removed"
@@ -1027,7 +1102,7 @@ const summon = (pid, typeId, now, pad) => {
 		say(pid, "少し待ってから召喚してください", "#ffcf6b")
 		return
 	}
-	const count = [...jets].filter((jet) => !!jet.type.ground === !!type.ground).length
+	const count = [...jets].filter((jet) => !!jet.type.ground === !!type.ground && !jet.type.fixed).length
 	if (count >= (type.ground ? CFG.maxTanks : CFG.maxJets)) {
 		say(pid, `ワールド内の${noun}が上限に達しています`, "#ff8f8f")
 		return
@@ -1037,8 +1112,8 @@ const summon = (pid, typeId, now, pad) => {
 		say(pid, `あなたが出した${noun}を、味方が使っています`, "#ffcf6b")
 		return
 	}
-	if (askWar("canSpawnWarJet", pid, group) === false) {
-		say(pid, askWar("getWarJetRefusal", pid, group) || `今は${noun}を出撃できません`, "#ffcf6b")
+	if (askWar("canSpawnWarJet", pid, group, typeId) === false) {
+		say(pid, askWar("getWarJetRefusal", pid, group, typeId) || `今は${noun}を出撃できません`, "#ffcf6b")
 		return
 	}
 	const dir = (pad && pad.dir) || api.getPlayerFacingInfo(pid).dir
@@ -1053,47 +1128,56 @@ const summon = (pid, typeId, now, pad) => {
 		say(pid, pad ? "出撃する場所がふさがっています。前の戦車がどくまで待ってください" : "ここには戦車を出せる広さがありません。平らな開けた場所で使ってください", "#ffcf6b")
 		return
 	}
+	const center = [stand.spot[0], stand.y + type.parkedY * type.scale, stand.spot[2]]
+	const jet = createVehicle(type, { owner: pid, team, center, yaw, tops: stand.tops, parkedUntil: now + CFG.parkedDespawnMs })
+	if (!jet) {
+		say(pid, "メッシュの上限に達しているため召喚できません", "#ff8f8f")
+		return
+	}
+	askWar("onWarJetSpawned", pid, group)
+	lastSummonAt.set(pid, now)
+	sound("carEngineStart", 0.6, 0.8, jet.center, 40)
+	say(pid, `${noun}を召喚しました。機体を右クリック、または近くでもう一度 ${type.command} で搭乗`)
+}
+// 無人の機体を1つ置く。メッシュの上限で部品がそろわなければ、作った分を消して null を返す
+const createVehicle = (type, { owner, team, center, yaw, tops, parkedUntil }) => {
 	const jet = {
 		type,
-		owner: pid,
+		owner,
 		team,
 		crew: new Array(type.crew.length).fill(null),
 		pilot: null, // 操縦席にいる人のID
 		state: "parked",
 		hp: type.hp,
 		bombs: type.bomb ? type.bomb.load : 0,
-		center: [stand.spot[0], stand.y + type.parkedY * type.scale, stand.spot[2]],
+		center,
 		lead: [0, 0, 0],
 		vel: [0, 0, 0],
 		speed: 0,
-		forward: flat,
+		forward: [Math.sin(yaw), 0, Math.cos(yaw)],
 		yaw,
 		roll: 0,
 		mat: eulerToMat(0, yaw, 0),
 		parts: new Array(type.parts.length).fill(null),
 		audio: null,
-		parkedUntil: now + CFG.parkedDespawnMs,
+		parkedUntil,
 		rebuildAt: 0,
 		errors: 0,
 		lastBlast: null,
 	}
 	if (type.ground) {
-		Object.assign(jet, { tops: stand.tops, pitch: 0, fall: 0, turretYaw: 0, gunPitch: 0, mgYaw: 0, mgPitch: 0, recoil: 0, settled: false })
+		Object.assign(jet, { tops, pitch: 0, fall: 0, turretYaw: 0, gunPitch: 0, mgYaw: 0, mgPitch: 0, recoil: 0, settled: false })
 		updateMounts(jet)
 	}
 	for (let i = 0; i < type.parts.length; i++) {
 		if (!createPart(jet, i)) {
 			removeJet(jet)
-			say(pid, "メッシュの上限に達しているため召喚できません", "#ff8f8f")
-			return
+			return null
 		}
 	}
 	jets.add(jet)
 	placeJet(jet)
-	askWar("onWarJetSpawned", pid, group)
-	lastSummonAt.set(pid, now)
-	sound("carEngineStart", 0.6, 0.8, jet.center, 40)
-	say(pid, `${noun}を召喚しました。機体を右クリック、または近くでもう一度 ${type.command} で搭乗`)
+	return jet
 }
 
 // ============================================================================
@@ -1124,7 +1208,7 @@ const boardJet = (pid, jet, now) => {
 		const item = api.getItemSlot(pid, i)
 		backup.slots.push(item && !isTool(item) ? { name: item.name, amount: item.amount, attributes: item.attributes } : null)
 	}
-	const drivesTank = type.ground && index === 0
+	const drivesTank = type.ground && !type.fixed && index === 0
 	for (const key of drivesTank ? ALL_OPTION_KEYS : OPTION_KEYS) {
 		const value = safe(() => api.getClientOption(pid, key), null)
 		backup.opts[key] = value === undefined ? null : value
@@ -1146,7 +1230,9 @@ const boardJet = (pid, jet, now) => {
 	riders.set(pid, m)
 	if (index === 0) {
 		jet.pilot = pid
-		if (type.ground) {
+		if (type.fixed) {
+			Object.assign(jet, { state: "active", cannonReadyAt: Math.max(now + 500, jet.cannonReadyAt || 0) })
+		} else if (type.ground) {
 			startDriving(jet, now)
 		} else {
 			startFlying(jet, now)
@@ -1307,7 +1393,7 @@ const stepOut = ({ pid, jet, index }) => {
 			return
 		}
 	}
-	const top = type.ground ? 2.6 : 1.5 * type.scale
+	const top = type.fixed ? 0.1 : type.ground ? 2.6 : 1.5 * type.scale
 	api.setPosition(pid, jet.center[0], jet.center[1] + top, jet.center[2])
 }
 
@@ -1446,11 +1532,12 @@ const leaveTank = (m, now) => {
 		crewOf(jet).forEach((other) => say(other.pid, "操縦手が降りました。操縦するには、一度降りてから乗り直してください", "#ffcf6b"))
 	}
 	refreshInteraction(jet)
-	say(pid, "戦車から降りました")
+	say(pid, `${jet.type.noun}から${jet.type.fixed ? "離れました" : "降りました"}`)
 }
 const parkTank = (jet, now) => {
 	removeAudio(jet)
-	Object.assign(jet, { state: "parked", vel: [0, 0, 0], lead: [0, 0, 0], speed: 0, braking: false, parkedUntil: now + CFG.parkedDespawnMs })
+	const parkedUntil = jet.type.fixed ? Infinity : now + CFG.parkedDespawnMs
+	Object.assign(jet, { state: "parked", vel: [0, 0, 0], lead: [0, 0, 0], speed: 0, braking: false, parkedUntil })
 }
 
 // ============================================================================
@@ -1464,6 +1551,7 @@ const damageJet = (jet, amount, attackerId, now) => {
 		return false
 	}
 	jet.hp -= now < (jet.flareUntil || 0) ? amount * jet.type.flare.mult : amount
+	jet.hurtAt = now
 	for (const m of crewOf(jet)) {
 		safe(() => {
 			api.shakePlayerCamera(m.pid, 0.25, 200)
@@ -1500,19 +1588,23 @@ const destroyJet = (jet, attackerId, now) => {
 	explosionEffect(coreOf(jet), type.ground ? 1.7 : 1.2)
 	for (const m of crew) {
 		releaseRider(m, type.ground ? "side" : "glide", now)
-		say(m.pid, type.ground ? "戦車が破壊されました" : "機体が破壊されました", "#ff8f8f")
+		say(m.pid, `${type.ground ? type.noun : "機体"}が破壊されました`, "#ff8f8f")
 		if (CFG.pilotDamageOnDestroy > 0) {
 			hurt(attackerId || m.pid, m.pid, CFG.pilotDamageOnDestroy, "RPG", "Explosion", null)
 		}
 	}
 	if (crew.length > 0 && attackerId && !crew.some((m) => m.pid === attackerId)) {
-		say(attackerId, type.ground ? "敵戦車を撃破しました" : "敵機を撃墜しました", "#ffd27a")
+		say(attackerId, type.fixed ? `敵の${type.noun}を破壊しました` : type.ground ? "敵戦車を撃破しました" : "敵機を撃墜しました", "#ffd27a")
 		askWar("onWarVehicleDestroyed", attackerId, type.group)
+	} else if (type.fixed && attackerId) {
+		say(attackerId, `無人の${type.noun}を破壊しました`, "#ffd27a")
 	}
 	removeAudio(jet)
 	// 残骸は煙を引いて落ち（戦車はその場で燃え）、着地か時間切れで全メッシュを消す
 	jet.state = "wreck"
-	askWar("onWarJetLost", jet.owner, true, type.group)
+	if (!type.fixed) {
+		askWar("onWarJetLost", jet.owner, true, type.group)
+	}
 	jet.wreckUntil = now + (type.ground ? 5000 : 3000)
 	refreshInteraction(jet)
 	if (type.ground) {
@@ -1693,8 +1785,8 @@ const fireGun = (m, now) => {
 		}
 	}
 }
-// 戦車に撃った弾の倍率。対戦車用でない銃弾は、装甲でほとんど防がれる
-const bulletMult = (gun, jet) => (jet.type.ground && gun.tankMult) || jet.type.bulletMult || 1
+// 兵器に撃った弾の倍率。戦車や砲台では、対戦車用でない銃弾はほとんど防がれる。航空機には、対空砲だけが特効になる
+const bulletMult = (gun, jet) => (jet.type.ground ? gun.tankMult : gun.airMult) || jet.type.bulletMult || 1
 
 // 機体から弾を切り離す。同時数の上限なら null
 const launch = (m, weapon, pos, vel, now) => {
@@ -1745,26 +1837,26 @@ const fireMissile = (m, now) => {
 	}
 }
 
-// 主砲。落ちる分だけ少し上へ向けて撃つので、画面中央が指す所に当たる
+// 戦車の主砲と対戦車砲。落ちる分だけ少し上へ向けて撃つので、画面中央が指す所に当たる
 const fireCannon = (m, held, now) => {
 	const { jet, pid } = m
-	const { shell } = WEAPONS
+	const { shell, muzzle: tip } = jet.type.cannon
 	if (now < jet.cannonReadyAt) {
 		if (!held) {
-			say(pid, `主砲を装填中 残り ${secondsLeft(jet.cannonReadyAt, now)}`, "#ffcf6b")
+			say(pid, `${shell.label}を装填中 残り ${secondsLeft(jet.cannonReadyAt, now)}`, "#ffcf6b")
 		}
 		return
 	}
-	const muzzle = pointOn(jet, [0, 0, 5.7], "gun")
-	const target = aimPoint(m, CFG.tank.cannonRange, 1, true)
+	const muzzle = pointOn(jet, tip, "gun")
+	const target = aimPoint(m, shell.range, 1, true)
 	const gunMat = jet.mounts.gun.mat
 	const barrel = [gunMat[2], gunMat[5], gunMat[8]]
 	const wanted = norm(sub(target, muzzle), barrel)
 	// 砲塔の旋回が視線に追いついていなければ、砲身の向きへそのまま飛ぶ
 	const dir = dot(wanted, barrel) > 0.96 ? wanted : barrel
-	const flightTime = len(sub(target, muzzle)) / CFG.tank.cannonSpeed
-	const vel = dir.map((v) => v * CFG.tank.cannonSpeed)
-	vel[1] += (CFG.tank.cannonGravity * flightTime) / 2
+	const flightTime = len(sub(target, muzzle)) / shell.speed
+	const vel = dir.map((v) => v * shell.speed)
+	vel[1] += (shell.gravity * flightTime) / 2
 	const shot = launch(m, shell, muzzle, vel, now)
 	if (!shot) {
 		return
@@ -2057,6 +2149,9 @@ const onJump = (m, now) => {
 		return
 	}
 	jet.boostAt = now
+	if (jet.type.fixed) {
+		return
+	}
 	if (jet.type.ground) {
 		m.auto = !m.auto
 		say(m.pid, m.auto ? "自動前進を始めます。見ている方向へ曲がります。もう一度ジャンプキーで止まります" : "自動前進を止めました")
@@ -2573,22 +2668,23 @@ const readTankInput = (jet) => {
 	return { move: Math.abs(diff) > 1.2 ? 0 : 1, turn: turn || clamp(diff * 2.5, -1, 1) }
 }
 
+// 車体から見た、乗員の視線の角度
+const lookFrom = (jet, m) => {
+	const d = matTVec(jet.mat, norm(api.getPlayerFacingInfo(m.pid).dir, jet.forward))
+	return { yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }
+}
+const slew = (from, to, max) => from + clamp(nearAngle(to - from, 0), -max, max)
 // 砲塔・主砲・重機関銃を、それぞれの乗員の視線へ向ける。角度は車体から見た向きで持つ
 const aimTurrets = (jet, turned, dt) => {
-	const look = (m) => {
-		const d = matTVec(jet.mat, norm(api.getPlayerFacingInfo(m.pid).dir, jet.forward))
-		return { yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }
-	}
-	const slew = (from, to, max) => from + clamp(nearAngle(to - from, 0), -max, max)
 	const [driver, commander] = jet.crew
 	if (driver) {
-		const { yaw, pitch } = look(driver)
+		const { yaw, pitch } = lookFrom(jet, driver)
 		// 車体が回った分を先に打ち消し、旋回中も砲塔が狙いを保つようにする
 		jet.turretYaw = nearAngle(slew(jet.turretYaw - turned, yaw, CFG.tank.turretRate * dt), 0)
 		jet.gunPitch += clamp(clamp(pitch, -0.16, 0.42) - jet.gunPitch, -1.2 * dt, 1.2 * dt)
 	}
 	if (commander) {
-		const { yaw, pitch } = look(commander)
+		const { yaw, pitch } = lookFrom(jet, commander)
 		jet.mgYaw = nearAngle(slew(jet.mgYaw - turned, yaw, 8 * dt), 0)
 		jet.mgPitch += (clamp(pitch, -0.4, 1.35) - jet.mgPitch) * 0.6
 	}
@@ -2596,14 +2692,15 @@ const aimTurrets = (jet, turned, dt) => {
 	updateMounts(jet)
 }
 const updateMounts = (jet) => {
+	const { turret, gun, mg } = jet.type.mountAt
 	const turretMat = matMul(jet.mat, eulerToMat(0, jet.turretYaw, 0))
-	const turretAt = matVec(jet.mat, TURRET_AT)
+	const turretAt = matVec(jet.mat, turret)
 	const gunMat = matMul(turretMat, eulerToMat(-jet.gunPitch, 0, 0))
-	const gunAt = add(turretAt, matVec(turretMat, GUN_AT), 1)
+	const gunAt = add(turretAt, matVec(turretMat, gun), 1)
 	jet.mounts = {
 		turret: { mat: turretMat, at: turretAt },
 		gun: { mat: gunMat, at: add(gunAt, [gunMat[2], gunMat[5], gunMat[8]], -jet.recoil) }, // 撃った反動で砲身が下がる
-		mg: { mat: matMul(jet.mat, eulerToMat(-jet.mgPitch, jet.mgYaw, 0)), at: add(turretAt, matVec(turretMat, MG_AT), 1) },
+		mg: mg ? { mat: matMul(jet.mat, eulerToMat(-jet.mgPitch, jet.mgYaw, 0)), at: add(turretAt, matVec(turretMat, mg), 1) } : null,
 	}
 }
 
@@ -2713,6 +2810,60 @@ const tankEffects = (jet, now) => {
 	}
 }
 
+// --- 固定砲台 ---
+// 射手は回転の中心にいるので、砲台の向きだけを視線に合わせ、体はその場に留める
+const tickTurret = (jet, now, dt) => {
+	dropLostRiders(jet, now)
+	const m = jet.crew[0]
+	if (!m && jet.state === "active") {
+		parkTank(jet, now)
+		refreshInteraction(jet)
+	}
+	if (tickCount % 20 === 0 && jet.hp < jet.type.hp && now - (jet.hurtAt || 0) > CFG.turret.repairDelayMs) {
+		jet.hp = Math.min(jet.type.hp, jet.hp + CFG.turret.repairPerSec)
+	}
+	if (jet.hp < jet.type.hp * 0.35 && tickCount % 5 === 0) {
+		darkSmoke(coreOf(jet), 0.4, 3)
+	}
+	if (!m) {
+		return
+	}
+	const { turn, low, high } = jet.type.aim
+	const { yaw, pitch } = lookFrom(jet, m)
+	jet.turretYaw = nearAngle(slew(jet.turretYaw, yaw, turn * dt), 0)
+	jet.gunPitch += clamp(clamp(pitch, low, high) - jet.gunPitch, -4 * dt, 4 * dt)
+	jet.recoil = jet.recoil < 0.02 ? 0 : jet.recoil * 0.72
+	updateMounts(jet)
+	placeJet(jet)
+	followSeat(m, seatFeet(m, jet.center), NO_OFFSET, dt)
+	showBody(m, true)
+	if (m.crew.gun) {
+		tickGun(m, now)
+	}
+	if (tickCount % 5 === 0) {
+		updateHud(m, now)
+	}
+}
+// 壊された砲台を、時間がたったら同じ場所に作り直す
+const updateTurretSites = (now) => {
+	for (const site of turretSites) {
+		if (site.jet && site.jet.state === "removed") {
+			site.jet = null
+			site.rebuildAt = now + CFG.turret.rebuildSec * 1000
+		}
+		if (!site.jet && now >= site.rebuildAt) {
+			const { type, team, pos, yaw } = site
+			site.jet = createVehicle(type, { owner: null, team, center: pos, yaw, tops: [], parkedUntil: Infinity })
+			site.rebuildAt = now + 5000 // メッシュが足りず作れなかったときは、少し待ってやり直す
+		}
+	}
+}
+const removeTurrets = () => {
+	const old = turretSites
+	turretSites = []
+	old.forEach(({ jet }) => jet && removeJet(jet))
+}
+
 // ============================================================================
 // 12. 右側の表示と、毎tickの処理
 // ============================================================================
@@ -2766,6 +2917,14 @@ const tankRows = (m, now) => {
 	rows.push(flareRow(jet, now))
 	return rows
 }
+const turretRows = (m, now) => {
+	const { jet } = m
+	const { cannon, status } = jet.type
+	return [
+		cannon ? readyRow(cannon.shell.label, jet.cannonReadyAt, now) : [`${m.crew.tools[0].name}  ${status}`, GOOD],
+		["離れる  2キーを選んで右クリック", "#c8d2dc"],
+	]
+}
 const updateHud = (m, now) => {
 	const { jet, pid } = m
 	const { type } = jet
@@ -2773,7 +2932,7 @@ const updateHud = (m, now) => {
 	const hpColor = hp > type.hp * 0.6 ? GOOD : hp > type.hp * 0.3 ? "#ffd86b" : "#ff7b7b"
 	const rows = [
 		[`${type.group === "jet" ? "機体" : type.noun}HP  ${hp} / ${type.hp}`, hpColor],
-		...(type.ground ? tankRows(m, now) : airRows(m, now)),
+		...(type.fixed ? turretRows(m, now) : type.ground ? tankRows(m, now) : airRows(m, now)),
 		["視点  " + viewOf(m).name, "#ffffff"],
 		...(askWar("getWarHudRows", pid) || []), // 試合の残り時間など
 	]
@@ -2807,6 +2966,8 @@ const repairParts = (jet, now) => {
 const tickJet = (jet, now, dt) => {
 	if (jet.state === "wreck") {
 		tickWreck(jet, now, dt)
+	} else if (jet.type.fixed) {
+		tickTurret(jet, now, dt)
 	} else if (jet.type.ground) {
 		tickTank(jet, now, dt)
 	} else if (jet.state === "active") {
@@ -2838,6 +2999,9 @@ const jetTick = (ms) => {
 				removeJet(jet)
 			}
 		}
+	}
+	if (tickCount % 10 === 0) {
+		safe(() => updateTurretSites(now))
 	}
 	for (const shot of [...projectiles]) {
 		try {
@@ -2873,7 +3037,7 @@ const jetTick = (ms) => {
 const COMMANDS = {
 	"!jet": (pid, now, word) => {
 		const typeId = word || "stealth"
-		if (typeId === "tank" || !Object.prototype.hasOwnProperty.call(TYPES, typeId)) {
+		if (!Object.prototype.hasOwnProperty.call(TYPES, typeId) || TYPES[typeId].ground) {
 			say(pid, "!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機", "#ffcf6b")
 			return
 		}
@@ -2885,7 +3049,7 @@ const COMMANDS = {
 		if (riders.has(pid)) {
 			leaveJet(pid, now)
 		} else {
-			say(pid, "戦闘機や戦車に搭乗していません", "#ffcf6b")
+			say(pid, "戦闘機・戦車・砲台に乗っていません", "#ffcf6b")
 		}
 	},
 }
@@ -2929,7 +3093,7 @@ const onAlt = (pid, targetEId) => {
 		return true
 	}
 	if (isEnemyJet(pid, jet)) {
-		say(pid, `敵チームの${jet.type.noun}には乗れません`, "#ffcf6b")
+		say(pid, `敵チームの${jet.type.noun}${jet.type.fixed ? "は使えません" : "には乗れません"}`, "#ffcf6b")
 		return true
 	}
 	boardJet(pid, jet, now)
@@ -3034,9 +3198,17 @@ globalThis.dismissJet = (id) => {
 }
 
 // その場所の近くに機体があるか。戦場の修復で、機体をブロックに埋めないために使う
-globalThis.isVehicleNear = (pos, range) => [...jets].some((jet) => len(sub(jet.center, pos)) <= range)
-// 出ている機体・戦車・弾をすべて消す。乗っている人は降ろす
+globalThis.isVehicleNear = (pos, range) => [...jets].some((jet) => !jet.type.fixed && len(sub(jet.center, pos)) <= range)
+// 固定砲台を team の物として並べる。前に置いた砲台は、使っている人をその場に降ろして片付ける
+// list は { type: "aa" / "at" / "mg", pos: 足元の位置, dir: 正面の向き } の一覧
+globalThis.setWarTurrets = (team, list) => {
+	removeTurrets()
+	turretSites = list.map(({ type, pos, dir }) => ({ type: TYPES[type], pos: pos.slice(), yaw: Math.atan2(dir[0], dir[2]), team, jet: null, rebuildAt: 0 }))
+	updateTurretSites(api.now())
+}
+// 出ている機体・戦車・砲台・弾をすべて消す。乗っている人は降ろす
 globalThis.clearVehicles = () => {
+	removeTurrets()
 	bursts.length = 0
 	;[...projectiles].forEach(removeShot)
 	;[...jets].forEach(removeJet)

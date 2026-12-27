@@ -808,7 +808,19 @@ const showTitleShop = (id) => {
 }
 
 // --- ショップ（Bキーで開く選択画面） ---
+// ショップの商品は、World Code を保存し直しても残る。前の版にだけあった物を消す
+const OLD_SHOP_ITEMS = [[SHOP_VOTE, "frontline"]]
+const removeOldShopItems = () => {
+	for (const [category, item] of OLD_SHOP_ITEMS) {
+		try {
+			api.deleteShopItem(category, item)
+		} catch (error) {
+			// もう無いときは、何もしなくてよい
+		}
+	}
+}
 const createShops = () => {
+	removeOldShopItems()
 	const supplies = Object.fromEntries(Object.entries(SUPPLIES).map(([key, item]) =>
 		[key, { ...item, icon: item.item, name: item.amount > 1 ? `${item.name} ${item.amount}個` : item.name }]))
 	const addCategory = (key, title, description, sortPriority, entries, buyButtonText) => {

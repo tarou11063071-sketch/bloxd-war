@@ -4,7 +4,7 @@
 // 使い方 : World Code（F8）の「一番下」に、このファイルをまるごと貼り付ける。
 //          既存の tick / onPlayerChat などがあっても上書きせず、先に既存側を
 //          呼んでから戦闘機側の処理を行う。
-// 召喚   : チャットで !jet    降機 : !eject またはスロット4
+// 召喚   : チャットで !jet    脱出 : !eject またはスロット4
 // ============================================================================
 ;(() => {
 // ============================================================================
@@ -15,8 +15,9 @@ const CFG = {
 	hoverSpeed: 4,
 	cruiseSpeed: 20,
 	afterburnerSpeed: 36,
-	turnRate: 0.25, // 1tickで視線方向へ寄せる割合。大きいほど機敏
-	accel: 0.09, // 1tickで目標速度へ寄せる割合
+	turnRate: 0.55, // 1tickで視線方向へ寄せる割合。1 で視線にぴったり合わせる
+	accel: 0.14, // 1tickで目標速度へ寄せる割合
+	brake: 0.22, // しゃがみキーで減速するときの割合
 	maxAltitude: 220, // これより上には上昇できない
 
 	// --- 機体 ---
@@ -42,7 +43,17 @@ const CFG = {
 	missileCooldownMs: 5000,
 	missileBreakBlocks: false, // true で着弾点のブロックを破壊する
 	missileBreakRadius: 3,
-	missileProtectedWords: ["Bedrock", "Chest", "Board", "Code", "Unloaded"], // 名前に含むブロックは壊さない
+	protectedWords: ["Bedrock", "Chest", "Board", "Code", "Unloaded"], // 名前にこれを含むブロックは、ミサイルでも爆弾でも壊さない
+
+	// --- 爆弾 ---
+	bombDamage: 90,
+	bombRadius: 8,
+	bombKnockback: 16,
+	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
+	bombCooldownMs: 800, // 長押しでこの間隔ごとに連続投下
+	bombBreakBlocks: false, // true で着弾点のブロックを破壊する
+	bombBreakRadius: 4,
+	bombSight: true, // 爆弾を選んでいる間、着弾予想地点に赤い印を出す
 
 	// --- フレア ---
 	flareDurationMs: 2000,
@@ -51,13 +62,12 @@ const CFG = {
 
 	// --- 脱出 ---
 	ejectUpSpeed: 14,
-	parachuteGravity: 0.25,
-	parachuteFallSpeed: 5,
-	parachuteMaxMs: 60000, // 最高高度から降りきれる長さ
+	gliderItem: "Iron Hang Glider", // 脱出後に持たせるグライダー（Wood / Iron / Gold / Diamond）
+	gliderMaxMs: 300000, // 着地しなくてもグライダーを片付けるまでの時間
 
 	// --- 運用 ---
-	maxJets: 12, // 同時に存在できる機体数（1機につきメッシュ7個 + エンジン音1個）
-	maxMissiles: 20,
+	maxJets: 10, // 同時に存在できる機体数（1機につきメッシュ8個 + エンジン音1個）
+	maxProjectiles: 20, // 同時に飛べるミサイルと爆弾の合計
 	boardRange: 6,
 	parkedDespawnMs: 120000, // 誰も乗っていない機体が自動で消えるまでの時間
 	keepJetWhenLanded: false, // true で、着陸して降りたときに機体を残す
@@ -65,20 +75,21 @@ const CFG = {
 	ignorePvpSetting: true, // false で、canAttack が許可された相手にだけダメージを与える
 
 	// --- 見た目・カメラ ---
-	cameraZoom: 9,
-	cameraLift: 1.6, // 自機が照準に重ならないようカメラを上げる量
+	cameraZoom: 13, // カメラを機体の後ろへ離す距離（ゲーム側の上限は15）
+	cameraLift: 3, // 自機が照準に重ならないようカメラを上げる量
 	hidePilot: true, // 操縦中はパイロットの体を隠す
-	leadMs: 150, // 通信遅延ぶん機体を前に描く時間。自機が後ろに遅れて見えるなら増やす
+	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
+	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ
 	hideDist: 200,
-	meshRotSign: { pitch: 1, yaw: 1, roll: 1 }, // 傾きが逆に見える軸だけ -1 にする
 
-	// --- 操縦アイテム（スロット0から4） ---
+	// --- 操縦アイテム（スロット0から5） ---
 	tools: [
-		{ item: "Motor", name: "スロットル切替", desc: "HOVER / CRUISE / AFTERBURNER" },
+		{ item: "Motor", name: "スロットル切替", desc: "HOVER / CRUISE / AFTERBURNER。ジャンプキーでも切替" },
 		{ item: "Ammo", name: "バルカン機銃", desc: "右クリック長押しで連射" },
 		{ item: "Siege Core", name: "空対地ミサイル", desc: "ブロックや敵に当たると爆発" },
 		{ item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" },
-		{ item: "Cotton", name: "緊急脱出", desc: "機体から脱出する" },
+		{ item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
+		{ item: "Bouncy Bomb", name: "爆弾", desc: "進む勢いのまま落ちる。長押しで連続投下" },
 	],
 }
 
@@ -88,33 +99,50 @@ const MODES = [
 	{ name: "AFTERBURNER", speed: CFG.afterburnerSpeed, color: "#ff9a4d", engineVol: 0.8, engineRate: 1.5 },
 ]
 
+const WEAPONS = {
+	missile: {
+		size: [0.22, 0.22, 2], color: [225, 228, 234], lifeMs: CFG.missileLifeMs, blast: 1.3,
+		damage: CFG.missileDamage, radius: CFG.missileRadius, knockback: CFG.missileKnockback,
+		breakBlocks: CFG.missileBreakBlocks, breakRadius: CFG.missileBreakRadius,
+	},
+	bomb: {
+		size: [0.42, 0.42, 1.3], color: [70, 84, 62], lifeMs: 10000, blast: 1.8,
+		damage: CFG.bombDamage, radius: CFG.bombRadius, knockback: CFG.bombKnockback,
+		breakBlocks: CFG.bombBreakBlocks, breakRadius: CFG.bombBreakRadius,
+	},
+}
+
 // 機体の部品（双発ステルス機。YF-23 と同じ菱形翼 + V字尾翼の構成）。
 // ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]。
 // spin は rot より先にかける回転で、尾翼を板の面の中で45度回して菱形にするのに使う。
 // 少ないメッシュで形を出す工夫:
-//   胴体   2本の角材を機首で重ねてハの字に開き、尖った機首と左右のエンジンを同時に作る
+//   胴体   角を上に向けた2本の角材を前で重ねてハの字に開き、細い首と左右のエンジンを作る
 //   主翼   正方形の薄い板1枚を45度回し、左右の後退翼と、ノズルの間の尾部まで兼ねる
 //   尾翼   斜めに寝かせた2枚で、水平尾翼と垂直尾翼を兼ねる
 const DEG = Math.PI / 180
-const GRAY_DARK = [96, 104, 114]
-const GRAY_LIGHT = [120, 128, 138]
+const GRAY_DARK = [104, 113, 124]
+const GRAY_LIGHT = [128, 137, 148]
 const PARTS = [
-	{ key: "bodyR", size: [0.44, 0.44, 7.8], pos: [0.36, 0, 0.15], rot: [2 * DEG, -5.6 * DEG, 0], color: GRAY_DARK },
-	{ key: "bodyL", size: [0.44, 0.44, 7.8], pos: [-0.36, 0, 0.15], rot: [2 * DEG, 5.6 * DEG, 0], color: GRAY_DARK },
-	{ key: "canopy", size: [0.42, 0.42, 2.4], pos: [0, 0.18, 1.3], rot: [5 * DEG, 0, 45 * DEG], color: [40, 88, 118], opacity: 0.75 },
-	{ key: "wing", size: [4.2, 0.2, 4.2], pos: [0, 0.08, -1.25], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
-	{ key: "finR", size: [0.09, 1.7, 1.7], pos: [1.35, 0.68, -2.75], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
-	{ key: "finL", size: [0.09, 1.7, 1.7], pos: [-1.35, 0.68, -2.75], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
-	{ key: "nozzle", size: [1.64, 0.24, 0.5], pos: [0, 0.05, -3.58], color: [30, 31, 35] },
+	{ key: "bodyR", size: [0.42, 0.42, 6.9], pos: [0.35, 0, -0.25], rot: [1.5 * DEG, -6.2 * DEG, 45 * DEG], color: GRAY_DARK },
+	{ key: "bodyL", size: [0.42, 0.42, 6.9], pos: [-0.35, 0, -0.25], rot: [1.5 * DEG, 6.2 * DEG, 45 * DEG], color: GRAY_DARK },
+	{ key: "nose", size: [0.26, 0.26, 2.6], pos: [0, -0.02, 3.1], rot: [5 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "canopy", size: [0.5, 0.5, 2.6], pos: [0, 0.3, 1.35], rot: [8 * DEG, 0, 45 * DEG], color: [50, 120, 160], opacity: 0.8 },
+	{ key: "wing", size: [4.2, 0.14, 4.2], pos: [0, 0.12, -1.2], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
+	{ key: "finR", size: [0.09, 1.75, 1.75], pos: [1.5, 0.75, -2.7], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "finL", size: [0.09, 1.75, 1.75], pos: [-1.5, 0.75, -2.7], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "nozzle", size: [1.5, 0.3, 0.4], pos: [0, 0, -3.5], color: [32, 33, 38] },
 ]
-const EXHAUSTS = [[0.6, 0.06, -3.95], [-0.6, 0.06, -3.95]] // 左右の噴射口
-const WINGTIPS = [[2.95, 0.08, -1.3], [-2.95, 0.08, -1.3]]
+const EXHAUSTS = [[0.62, 0, -3.8], [-0.62, 0, -3.8]] // 左右の噴射口
+const WINGTIPS = [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]]
 const NOZZLE_GLOW = [null, [64, 30, 18], [255, 84, 16]] // MODES と同じ並び
 
 const EYE_HEIGHT = 1.5
 const FLY_CENTER_Y = 1 // プレイヤーの足元から機体中心までの高さ
 const PARKED_CENTER_Y = 0.6 // 駐機中の、地面から機体中心までの高さ
-const HIT_HALF = [2.9, 0.9, 4].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
+const HIT_HALF = [2.9, 0.9, 4.2].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
+// ゲーム側の回転は、縦とロールの向きがこのコードの計算と逆（ゲーム画面の写真と照合して確認済み）
+const ROT_SIGN = [-1, 1, -1]
+const TAKEOFF_SPEED = 5 // 離陸直後に最低限上昇する速さ
 const HOLD_GAP_MS = 260 // この間隔以内の右クリックは「押しっぱなし」とみなす
 const TOOL_COUNT = CFG.tools.length
 const DB_BACKUP = "jetBackup"
@@ -128,10 +156,13 @@ const OPTION_KEYS = [
 	"inventoryItemsMoveable",
 	"cameraPositionOffset",
 	"cameraTint",
+	"airJumpCount",
+	"jumpAmount",
 	"RightInfoText",
 ]
-// パラシュートが終わるまで戻さないオプション
-const PARACHUTE_KEYS = ["gravityMultiplier", "fallDamage"]
+// 有効だと操縦を邪魔するので、操縦中だけ切るオプション（ジャンプ2回でゲーム側の飛行に切り替わるのを防ぐ）
+const OFF_KEYS = ["creative", "canFly"]
+const GLIDER_KEYS = ["fallDamage", "inventoryItemsMoveable"] // グライダーで降りている間も維持する
 
 // ============================================================================
 // 2. 状態
@@ -139,8 +170,8 @@ const PARACHUTE_KEYS = ["gravityMultiplier", "fallDamage"]
 const jets = new Set()
 const pilotJet = new Map() // プレイヤーID -> 操縦中の機体
 const partJet = new Map() // メッシュID -> 機体
-const missiles = new Set()
-const parachutes = new Map() // プレイヤーID -> { until, opts, lastY }
+const projectiles = new Set() // 飛んでいるミサイルと爆弾
+const gliders = new Map() // プレイヤーID -> { startedAt, until, opts, slots }
 const altInput = new Map() // プレイヤーID -> { at, slot }
 const lastSummonAt = new Map()
 const joinChecks = [] // 参加直後に操縦アイテムの残りを片付ける予約
@@ -337,6 +368,8 @@ const FLARE_COLORS = [
 	{ timeFraction: 1, minColor: [255, 140, 40, 0], maxColor: [255, 90, 20, 0] },
 ]
 
+const SIGHT_COLORS = [{ timeFraction: 0, minColor: [255, 70, 50, 1], maxColor: [255, 70, 50, 1] }]
+
 const explosionEffect = (pos, scale) => {
 	const [lo, hi] = box(pos, 0.6 * scale)
 	particles({
@@ -359,13 +392,19 @@ const track = (id) => {
 	entitiesDirty = true
 	return id
 }
-const createBox = (size, color, emissive) => {
-	const opts = { width: size[0], height: size[1], depth: size[2], diffuseColor: color, hideDist: CFG.hideDist }
-	if (emissive) {
-		opts.emissiveColor = emissive
-	}
-	const id = api.attemptCreateMeshEntity("Box", opts)
+// 日陰の面が真っ黒につぶれないよう、色の一部を自分で光る分に回す
+const shade = (color) => ({
+	diffuseColor: color.map((v) => Math.round(v * 0.6)),
+	emissiveColor: color.map((v) => Math.round(v * 0.45)),
+})
+const createBox = (opts) => {
+	const id = api.attemptCreateMeshEntity("Box", Object.assign({ hideDist: CFG.hideDist }, opts))
 	return id === null || id === undefined ? null : track(id)
+}
+// 中心が pos に来るように箱を置く。ゲーム側の位置の基準は箱の底面なので、高さの半分だけ下げる
+const placeBox = (id, pos, height, rot) => {
+	api.setPosition(id, pos[0], pos[1] - height / 2, pos[2])
+	api.setEntityRotation(id, rot[0] * ROT_SIGN[0], rot[1] * ROT_SIGN[1], rot[2] * ROT_SIGN[2])
 }
 const deleteEntity = (id, isAudio) => {
 	if (id === null) {
@@ -437,8 +476,11 @@ const restoreSlots = (pid, slots) => {
 const restoreOptions = (pid, opts, keys) => {
 	for (const key of keys) {
 		const value = opts[key]
+		if (value === undefined) {
+			continue // 控えていない＝書き換えていない
+		}
 		safe(() => {
-			if (value === undefined || value === null) {
+			if (value === null) {
 				api.setClientOptionToDefault(pid, key)
 			} else {
 				api.setClientOption(pid, key, value)
@@ -463,9 +505,8 @@ const restoreFromBackup = (pid, withOptions) => {
 			restoreSlots(pid, backup.slots || [])
 		}
 		if (withOptions) {
-			restoreOptions(pid, backup.opts || {}, OPTION_KEYS)
+			restoreOptions(pid, backup.opts || {}, [...OPTION_KEYS, ...OFF_KEYS])
 			resetPilotLook(pid)
-			safe(() => api.updateEntityNodeMeshAttachment(pid, "TorsoNode", null))
 			safe(() => api.preventFallDamageNextGrounding(pid))
 		}
 	}
@@ -485,24 +526,17 @@ const resetPilotLook = (pid) => {
 // ============================================================================
 const say = (pid, text, color) => safe(() => api.sendMessage(pid, text, { color: color || "#9fd8ff" }))
 
-const partOpts = (part, glow) => {
-	const opts = {
-		width: part.size[0] * CFG.jetScale,
-		height: part.size[1] * CFG.jetScale,
-		depth: part.size[2] * CFG.jetScale,
-		diffuseColor: glow || part.color,
-		hideDist: CFG.hideDist,
-	}
-	if (glow) {
-		opts.emissiveColor = glow
-	}
-	return opts
-}
+const partOpts = (part, glow) => ({
+	width: part.size[0] * CFG.jetScale,
+	height: part.size[1] * CFG.jetScale,
+	depth: part.size[2] * CFG.jetScale,
+	hideDist: CFG.hideDist,
+	...(glow ? { diffuseColor: glow, emissiveColor: glow } : shade(part.color)),
+})
 
 const createPart = (jet, index) => {
 	const part = PARTS[index]
-	const o = partOpts(part, null)
-	const id = createBox([o.width, o.height, o.depth], o.diffuseColor)
+	const id = createBox(partOpts(part, null))
 	if (id === null) {
 		return false
 	}
@@ -537,9 +571,7 @@ const refreshInteraction = (jet) => {
 }
 
 const placeJet = (jet) => {
-	const sign = CFG.meshRotSign
-	const lead = jet.state === "flying" ? CFG.leadMs / 1000 : 0
-	const origin = add(jet.center, jet.vel, lead)
+	const origin = jet.state === "flying" ? add(jet.center, jet.lead, 1) : jet.center
 	for (let i = 0; i < PARTS.length; i++) {
 		const p = jet.parts[i]
 		if (!p) {
@@ -551,8 +583,7 @@ const placeJet = (jet) => {
 		for (let k = 0; k < 3; k++) {
 			p.rot[k] = nearAngle(euler[k], p.rot[k])
 		}
-		api.setPosition(p.id, pos[0], pos[1], pos[2])
-		api.setEntityRotation(p.id, p.rot[0] * sign.pitch, p.rot[1] * sign.yaw, p.rot[2] * sign.roll)
+		placeBox(p.id, pos, PARTS[i].size[1] * CFG.jetScale, p.rot)
 	}
 	if (jet.audio !== null) {
 		api.setPosition(jet.audio, origin[0], origin[1], origin[2])
@@ -653,7 +684,7 @@ const boardJet = (pid, jet, now) => {
 	if (jet.state !== "parked" || pilotJet.has(pid) || !api.isAlive(pid)) {
 		return
 	}
-	endParachute(pid)
+	endGlide(pid)
 
 	const backup = { slots: [], opts: {} }
 	for (let i = 0; i < TOOL_COUNT; i++) {
@@ -664,23 +695,36 @@ const boardJet = (pid, jet, now) => {
 		const value = safe(() => api.getClientOption(pid, key), null)
 		backup.opts[key] = value === undefined ? null : value
 	}
+	const turnOff = OFF_KEYS.filter((key) => safe(() => api.getClientOption(pid, key), false) === true)
+	for (const key of turnOff) {
+		backup.opts[key] = true
+	}
 	saveBackup(pid, backup)
 
 	Object.assign(jet, {
 		pilot: pid,
 		state: "flying",
 		backup,
-		mode: 0,
+		mode: 1,
 		speed: 0,
 		roll: 0,
-		boardedAt: now,
-		takeoffUntil: now + 800,
-		graceUntil: now + 1500,
+		lead: [0, 0, 0],
+		delayMs: CFG.leadMs ? Math.max(0, CFG.leadMs - CFG.renderDelayMs) : 150,
+		order: [0, 0, 0],
+		orders: [],
+		flow: 1,
+		lift: { y: 0, sent: 0, total: 0, count: 0 },
+		braking: false,
+		boostAt: 0,
+		liftOffAt: now + 300, // 座席への移動が相手に届くのを待ってから浮く
+		takeoffUntil: now + 1300,
+		graceUntil: now + 2000,
 		invulnUntil: 0,
 		blockedTicks: 0,
 		gunUntil: 0,
 		nextShotAt: 0,
 		missileReadyAt: 0,
+		bombReadyAt: 0,
 		flareReadyAt: 0,
 		flareUntil: 0,
 		barrel: 1,
@@ -693,6 +737,8 @@ const boardJet = (pid, jet, now) => {
 	api.setPosition(pid, seat[0], seat[1], seat[2])
 	jet.center = [seat[0], seat[1] + FLY_CENTER_Y, seat[2]]
 	jet.lastSeen = jet.center
+	// 乗る直前は機体を見下ろしているので、そのまま地面へ突っ込まないよう機首の少し上を向かせる
+	safe(() => api.setCameraDirection(pid, norm([jet.forward[0], 0.12, jet.forward[2]], jet.forward)))
 
 	api.setClientOptions(pid, {
 		gravityMultiplier: 0,
@@ -701,6 +747,9 @@ const boardJet = (pid, jet, now) => {
 		airAccScale: 0,
 		inventoryItemsMoveable: false,
 		cameraPositionOffset: [0, CFG.cameraLift, 0],
+		airJumpCount: 1000, // 空中でもジャンプキーを受け取るため
+		jumpAmount: 1,
+		...Object.fromEntries(turnOff.map((key) => [key, false])),
 	})
 	CFG.tools.forEach((tool, i) =>
 		api.setItemSlot(pid, i, tool.item, 1, {
@@ -709,8 +758,8 @@ const boardJet = (pid, jet, now) => {
 			customAttributes: { jetTool: i + 1 },
 		}),
 	)
-	api.setSelectedInventorySlotI(pid, 0)
-	altInput.set(pid, { at: now, slot: 0 })
+	api.setSelectedInventorySlotI(pid, 1)
+	altInput.set(pid, { at: now, slot: 1 })
 	safe(() => api.setPlayerPose(pid, "sitting"))
 	safe(() => api.setCameraZoom(pid, CFG.cameraZoom))
 	if (CFG.hidePilot) {
@@ -719,16 +768,18 @@ const boardJet = (pid, jet, now) => {
 	}
 	jet.audio = safe(() => {
 		const c = jet.center
-		const id = api.attemptCreateAudioEntity(c[0], c[1], c[2], "rocketEngineLoop", MODES[0].engineVol, {
-			refDistance: 10, maxHearDist: 90, rate: MODES[0].engineRate,
+		const id = api.attemptCreateAudioEntity(c[0], c[1], c[2], "rocketEngineLoop", MODES[1].engineVol, {
+			refDistance: 10, maxHearDist: 90, rate: MODES[1].engineRate,
 		})
 		return id === null || id === undefined ? null : track(id)
 	}, null)
-	say(pid, "搭乗しました。見ている方向へ飛びます。右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出")
+	setNozzleGlow(jet, 1)
+	say(pid, "搭乗しました。見ている方向へ飛びます。しゃがみで減速・停止、ジャンプで加速切替")
+	say(pid, "右クリックで 1:スロットル 2:機銃 3:ミサイル 4:フレア 5:脱出 6:爆弾")
 }
 
 // 操縦を終わらせ、プレイヤーを元の状態へ戻す。機体の処理は呼び出し側が行う
-const releasePilot = (jet, parachute, now) => {
+const releasePilot = (jet, glide, now) => {
 	const pid = jet.pilot
 	pilotJet.delete(pid)
 	altInput.delete(pid)
@@ -737,55 +788,59 @@ const releasePilot = (jet, parachute, now) => {
 	restoreSlots(pid, slots)
 	resetPilotLook(pid)
 	safe(() => api.preventFallDamageNextGrounding(pid))
-	if (parachute) {
-		restoreOptions(pid, opts, OPTION_KEYS.filter((k) => !PARACHUTE_KEYS.includes(k)))
-		saveBackup(pid, { slots, opts })
-		startParachute(pid, opts, jet.forward, now)
+	if (glide) {
+		restoreOptions(pid, opts, [...OPTION_KEYS.filter((k) => !GLIDER_KEYS.includes(k)), ...OFF_KEYS])
+		startGlide(pid, slots, opts, jet.forward, now)
 	} else {
-		restoreOptions(pid, opts, OPTION_KEYS)
+		restoreOptions(pid, opts, [...OPTION_KEYS, ...OFF_KEYS])
 		clearBackup(pid)
 	}
 }
 
-const startParachute = (pid, opts, forward, now) => {
+// 上へ射出し、ハンググライダーを持たせる。落ち始めるとゲーム側の機能で滑空が始まる
+const startGlide = (pid, slots, opts, forward, now) => {
+	// 着地まで借りるのは先頭のスロットだけなので、控えもその1個だけにする
+	const kept = [slots[0]]
+	saveBackup(pid, { slots: kept, opts })
+	gliders.set(pid, { startedAt: now, until: now + CFG.gliderMaxMs, opts, slots: kept })
 	safe(() => {
-		api.setClientOption(pid, "gravityMultiplier", CFG.parachuteGravity)
-		api.setVelocity(pid, forward[0] * 3, CFG.ejectUpSpeed, forward[2] * 3)
-		api.updateEntityNodeMeshAttachment(
-			pid, "TorsoNode", "Box",
-			{ width: 2.6, height: 0.3, depth: 2.6, diffuseColor: [235, 120, 40] },
-			[0, 2.8, 0], [0, 0, 0],
-		)
+		api.setItemSlot(pid, 0, CFG.gliderItem, null, {
+			customDisplayName: "脱出用グライダー",
+			customDescription: "持っている間、見ている方向へ滑空する。着地すると消える",
+			customAttributes: { jetTool: 99 },
+		})
+		api.setSelectedInventorySlotI(pid, 0)
+		api.setVelocity(pid, forward[0] * 6, CFG.ejectUpSpeed, forward[2] * 6)
 		const pos = api.getPosition(pid)
 		sound("firecracker3", 0.7, 0.8, pos, 60)
 		particles({
 			texture: "pixel_puff_6", pos1: pos, dir1: [-1, -1, -1], dir2: [1, 0, 1], life: [0.4, 0.9],
 			power: [2, 5], size: [0.5, 1], count: 20, colors: SMOKE_COLORS,
 		})
-		parachutes.set(pid, { startedAt: now, until: now + CFG.parachuteMaxMs, opts, lastY: pos[1] })
 	})
 }
-const endParachute = (pid) => {
-	const chute = parachutes.get(pid)
-	if (!chute) {
+const endGlide = (pid) => {
+	const glide = gliders.get(pid)
+	if (!glide) {
 		return
 	}
-	parachutes.delete(pid)
-	restoreOptions(pid, chute.opts, PARACHUTE_KEYS)
-	safe(() => api.updateEntityNodeMeshAttachment(pid, "TorsoNode", null))
+	gliders.delete(pid)
+	restoreSlots(pid, glide.slots)
+	restoreOptions(pid, glide.opts, GLIDER_KEYS)
 	safe(() => api.preventFallDamageNextGrounding(pid))
 	clearBackup(pid)
 }
-const tickParachute = (pid, chute, now, dt) => {
-	const y = api.getPosition(pid)[1]
-	const fall = (chute.lastY - y) / dt
-	chute.lastY = y
-	const landed = now - chute.startedAt > 500 && api.getBlockCoordinatesPlayerStandingOn(pid).length > 0
-	if (landed || now >= chute.until || !api.isAlive(pid)) {
-		endParachute(pid)
-	} else if (fall > CFG.parachuteFallSpeed && tickCount % 4 === 0) {
-		const v = api.getVelocity(pid)
-		api.setVelocity(pid, v[0], -CFG.parachuteFallSpeed, v[2])
+const tickGlide = (pid, glide, now) => {
+	if (!api.isAlive(pid) || now >= glide.until) {
+		endGlide(pid)
+		return
+	}
+	if (now - glide.startedAt < 500) {
+		return
+	}
+	const standing = api.getBlockCoordinatesPlayerStandingOn(pid).length > 0
+	if (standing || /Water|Lava/.test(api.getBlock(api.getPosition(pid).map(Math.floor)))) {
+		endGlide(pid)
 	}
 }
 
@@ -801,7 +856,7 @@ const leaveJet = (pid, now) => {
 		releasePilot(jet, true, now)
 		explosionEffect(jet.center, 0.7)
 		removeJet(jet)
-		say(pid, "緊急脱出しました。パラシュートで降下します")
+		say(pid, "緊急脱出しました。グライダーで見ている方向へ滑空できます")
 		return
 	}
 	api.setVelocity(pid, 0, 0, 0)
@@ -961,7 +1016,11 @@ const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
 const aimFrom = (jet, muzzle, range) => {
 	const info = api.getPlayerFacingInfo(jet.pilot)
 	const dir = norm(info.dir, jet.forward)
-	const start = add(info.camPos, dir, Math.max(0, dot(sub(jet.center, info.camPos), dir)))
+	// 返ってくる位置にカメラの上げ幅が入っていなければ足し、画面中央の線に弾を合わせる
+	const rel = sub(info.camPos, add(api.getPosition(jet.pilot), [0, EYE_HEIGHT, 0], 1))
+	const raised = rel[1] - dot(rel, dir) * dir[1] > (CFG.cameraLift * (1 - dir[1] * dir[1])) / 2
+	const cam = raised ? info.camPos : add(info.camPos, [0, CFG.cameraLift, 0], 1)
+	const start = add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir)))
 	const target = findTarget(start, dir, range, jet.pilot, jet, CFG.gunHitRadius)
 	return norm(sub(add(start, dir, target ? Math.max(target.dist, 6) : range), muzzle), dir)
 }
@@ -1004,6 +1063,29 @@ const fireGun = (jet, now) => {
 	}
 }
 
+// 機体から弾を切り離す。同時数の上限なら null
+const launch = (jet, weapon, local, vel, now) => {
+	const [width, height, depth] = weapon.size
+	const id = projectiles.size < CFG.maxProjectiles ? createBox({ width, height, depth, ...shade(weapon.color) }) : null
+	if (id === null) {
+		say(jet.pilot, "同時に飛ばせるミサイルと爆弾の上限に達しています", "#ff8f8f")
+		return null
+	}
+	const pos = add(jet.drawn, matVec(jet.mat, local), CFG.jetScale)
+	const shot = { id, weapon, owner: jet.pilot, jet, pos, vel, until: now + weapon.lifeMs }
+	projectiles.add(shot)
+	placeShot(shot)
+	return shot
+}
+const placeShot = (shot) => {
+	const dir = norm(shot.vel, [0, -1, 0])
+	placeBox(shot.id, shot.pos, shot.weapon.size[1], [-Math.asin(clamp(dir[1], -1, 1)), Math.atan2(dir[0], dir[2]), Math.PI / 4])
+}
+const removeShot = (shot) => {
+	projectiles.delete(shot)
+	deleteEntity(shot.id, false)
+}
+
 const fireMissile = (jet, now) => {
 	const pid = jet.pilot
 	if (now < jet.missileReadyAt) {
@@ -1011,47 +1093,84 @@ const fireMissile = (jet, now) => {
 		return
 	}
 	jet.barrel = -jet.barrel
-	const start = add(jet.drawn, matVec(jet.mat, [1.6 * jet.barrel, -0.4, 1]), CFG.jetScale)
-	const id = missiles.size < CFG.maxMissiles ? createBox([0.22, 0.22, 2], [215, 218, 224]) : null
-	if (id === null) {
-		say(pid, "ミサイルの上限に達しています", "#ff8f8f")
-		return
+	const local = [1.6 * jet.barrel, -0.4, 1]
+	const muzzle = add(jet.drawn, matVec(jet.mat, local), CFG.jetScale)
+	const speed = Math.max(jet.speed, 10) + 15
+	const shot = launch(jet, WEAPONS.missile, local, aimFrom(jet, muzzle, CFG.gunRange).map((v) => v * speed), now)
+	if (shot) {
+		jet.missileReadyAt = now + CFG.missileCooldownMs
+		sound("cannonFire2", 0.7, 1.4, shot.pos, 100)
+		api.shakePlayerCamera(pid, 0.2, 200)
 	}
-	const dir = aimFrom(jet, start, CFG.gunRange)
-	const missile = { id, owner: pid, jet, pos: start, dir, speed: Math.max(jet.speed, 10) + 15, until: now + CFG.missileLifeMs }
-	missiles.add(missile)
-	placeMissile(missile)
-	jet.missileReadyAt = now + CFG.missileCooldownMs
-	sound("cannonFire2", 0.7, 1.4, start, 100)
-	api.shakePlayerCamera(pid, 0.2, 200)
-}
-const placeMissile = (m) => {
-	const sign = CFG.meshRotSign
-	api.setPosition(m.id, m.pos[0], m.pos[1], m.pos[2])
-	api.setEntityRotation(m.id, -Math.asin(clamp(m.dir[1], -1, 1)) * sign.pitch, Math.atan2(m.dir[0], m.dir[2]) * sign.yaw, Math.PI / 4)
-}
-const removeMissile = (m) => {
-	missiles.delete(m)
-	deleteEntity(m.id, false)
 }
 
-const tickMissile = (m, now, dt) => {
-	m.speed += (CFG.missileSpeed - m.speed) * 0.15
-	const step = m.speed * dt
-	const target = findTarget(m.pos, m.dir, step, m.owner, m.jet, 0.8)
-	const wall = blockDistance(m.pos, m.dir, target ? target.dist : step)
-	if (target || wall >= 0 || now >= m.until) {
-		const dist = wall >= 0 ? Math.max(0, wall - 0.2) : target ? target.dist : 0
-		const point = add(m.pos, m.dir, dist)
-		removeMissile(m)
-		explode(point, add(point, m.dir, 0.4), m, now)
+// 爆弾は機体の速度を引き継いで放物線で落ちる。待ち時間の間は何もしないので、長押しで連続投下になる
+const BOMB_BAY = [0, -0.7, -0.6]
+const dropBomb = (jet, now) => {
+	if (now < jet.bombReadyAt) {
 		return
 	}
-	const prev = m.pos
-	m.pos = add(m.pos, m.dir, step)
-	placeMissile(m)
+	jet.bombReadyAt = now + CFG.bombCooldownMs
+	const shot = launch(jet, WEAPONS.bomb, BOMB_BAY, jet.order.slice(), now)
+	if (shot) {
+		sound("carDoorOpen", 0.6, 0.8, shot.pos, 50)
+	}
+}
+// dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
+const bombMove = (vel, dt) => [vel[0] * dt, vel[1] * dt - (CFG.bombGravity * dt * dt) / 2, vel[2] * dt]
+const drawBombSight = (jet) => {
+	let pos = add(jet.drawn, matVec(jet.mat, BOMB_BAY), CFG.jetScale)
+	const vel = jet.order.slice()
+	for (let t = 0; t < 6; t += 0.15) {
+		const move = bombMove(vel, 0.15)
+		const dir = norm(move, [0, -1, 0])
+		const hit = blockDistance(pos, dir, len(move))
+		if (hit >= 0) {
+			const point = add(add(pos, dir, hit), [0, 1, 0], 0.4)
+			for (let i = 0; i < 8; i++) {
+				const spot = add(point, [Math.cos((i * Math.PI) / 4), 0, Math.sin((i * Math.PI) / 4)], CFG.bombRadius * 0.35)
+				particles({
+					texture: "glint", pos1: spot, dir1: [0, 1, 0], life: [0.2, 0.25], power: [0, 0], size: [0.7, 0.7],
+					count: 1, colors: SIGHT_COLORS,
+				})
+			}
+			return
+		}
+		pos = add(pos, move, 1)
+		vel[1] -= CFG.bombGravity * 0.15
+	}
+}
+
+const tickShot = (shot, now, dt) => {
+	const isBomb = shot.weapon === WEAPONS.bomb
+	let move
+	if (isBomb) {
+		move = bombMove(shot.vel, dt)
+		shot.vel[1] -= CFG.bombGravity * dt
+	} else {
+		const speed = len(shot.vel)
+		shot.vel = shot.vel.map((v) => (v * (speed + (CFG.missileSpeed - speed) * 0.15)) / speed)
+		move = shot.vel.map((v) => v * dt)
+	}
+	const step = len(move)
+	const dir = norm(move, [0, -1, 0])
+	const target = findTarget(shot.pos, dir, step, shot.owner, shot.jet, 0.8)
+	const wall = blockDistance(shot.pos, dir, target ? target.dist : step)
+	if (target || wall >= 0 || now >= shot.until) {
+		const dist = wall >= 0 ? Math.max(0, wall - 0.2) : target ? target.dist : 0
+		const point = add(shot.pos, dir, dist)
+		removeShot(shot)
+		explode(point, add(point, dir, 0.4), shot, now)
+		return
+	}
+	const prev = shot.pos
+	shot.pos = add(shot.pos, move, 1)
+	placeShot(shot)
+	if (isBomb) {
+		return
+	}
 	for (const s of [0.25, 0.75]) {
-		const [lo, hi] = box(add(prev, m.dir, step * s - 0.8), 0.12)
+		const [lo, hi] = box(add(prev, dir, step * s - 0.8), 0.12)
 		particles({
 			texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-0.3, -0.3, -0.3], dir2: [0.3, 0.3, 0.3],
 			life: [0.5, 1.1], power: [0.2, 0.8], size: [0.35, 0.7], count: 3, colors: SMOKE_COLORS,
@@ -1059,48 +1178,48 @@ const tickMissile = (m, now, dt) => {
 	}
 }
 
-const explode = (point, blockCenter, m, now) => {
-	explosionEffect(point, 1.3)
+const explode = (point, blockCenter, shot, now) => {
+	const { damage, radius, knockback, blast, breakBlocks, breakRadius } = shot.weapon
+	explosionEffect(point, blast)
 	let hits = 0
 	for (const t of getTargets().slice()) {
-		if (t.id === m.owner) {
+		if (t.id === shot.owner) {
 			continue
 		}
 		const away = sub(add(t.feet, [0, 1, 0], t.h / 2), point)
 		const dist = len(away)
-		if (dist > CFG.missileRadius) {
+		if (dist > radius) {
 			continue
 		}
-		const power = 1 - (dist / CFG.missileRadius) * 0.8
+		const power = 1 - (dist / radius) * 0.8
 		const push = norm(away, [0, 1, 0])
-		if (hurt(m.owner, t.id, CFG.missileDamage * power, "RPG", "Explosion", push)) {
+		if (hurt(shot.owner, t.id, damage * power, "RPG", "Explosion", push)) {
 			hits++
-			const k = CFG.missileKnockback * power
+			const k = knockback * power
 			safe(() => api.applyImpulse(t.id, push[0] * k, Math.max(push[1], 0.45) * k, push[2] * k))
 		}
 	}
 	for (const jet of [...jets]) {
 		const dist = Math.max(0, len(sub(jet.center, point)) - 2)
-		if (jet !== m.jet && dist <= CFG.missileRadius) {
-			if (damageJet(jet, CFG.missileDamage * (1 - (dist / CFG.missileRadius) * 0.8), m.owner, now)) {
+		if (jet !== shot.jet && dist <= radius) {
+			if (damageJet(jet, damage * (1 - (dist / radius) * 0.8), shot.owner, now)) {
 				hits++
 			}
 		}
 	}
 	if (hits > 0) {
 		safe(() => {
-			if (api.playerIsInGame(m.owner)) {
-				api.sendHitmarker(m.owner, true)
-				api.playSound(m.owner, "successfulBowHit", 0.8, 0.8)
+			if (api.playerIsInGame(shot.owner)) {
+				api.sendHitmarker(shot.owner, true)
+				api.playSound(shot.owner, "successfulBowHit", 0.8, 0.8)
 			}
 		})
 	}
-	if (CFG.missileBreakBlocks) {
-		breakBlocks(blockCenter)
+	if (breakBlocks) {
+		clearBlocks(blockCenter, breakRadius)
 	}
 }
-const breakBlocks = (c) => {
-	const r = CFG.missileBreakRadius
+const clearBlocks = (c, r) => {
 	const o = c.map(Math.floor)
 	for (let x = -r; x <= r; x++) {
 		for (let y = -r; y <= r; y++) {
@@ -1109,7 +1228,7 @@ const breakBlocks = (c) => {
 					continue
 				}
 				const name = api.getBlock(o[0] + x, o[1] + y, o[2] + z)
-				if (name !== "Air" && !CFG.missileProtectedWords.some((w) => name.includes(w))) {
+				if (name !== "Air" && !CFG.protectedWords.some((w) => name.includes(w))) {
 					api.setBlock(o[0] + x, o[1] + y, o[2] + z, "Air")
 				}
 			}
@@ -1153,6 +1272,14 @@ const setMode = (jet, mode, now) => {
 	}
 }
 
+// ジャンプキー : 加速の入り切り
+const toggleBoost = (jet, now) => {
+	if (now - jet.boostAt > 300) {
+		jet.boostAt = now
+		setMode(jet, jet.mode === 1 ? 2 : 1, now)
+	}
+}
+
 const handleTool = (jet, now) => {
 	const pid = jet.pilot
 	const slot = api.getSelectedInventorySlotI(pid)
@@ -1161,6 +1288,10 @@ const handleTool = (jet, now) => {
 	altInput.set(pid, { at: now, slot })
 	if (slot === 1) {
 		jet.gunUntil = now + 200
+		return
+	}
+	if (slot === 5) {
+		dropBomb(jet, now)
 		return
 	}
 	if (held) {
@@ -1188,6 +1319,65 @@ const updateAttitude = (jet) => {
 	jet.mat = eulerToMat(-Math.asin(clamp(f[1], -1, 1)), jet.yaw, jet.roll)
 }
 
+// 離陸中の「上昇させたはずの高さ」と「実際に見えている高さ」の差から、通信の往復の遅れを測る
+const measureDelay = (jet, y, order, dt) => {
+	const lift = jet.lift
+	if (lift.sent === 0) {
+		lift.y = y
+	}
+	const risen = y - lift.y
+	if (risen > 0.2 && order > 0) {
+		lift.count++
+		lift.total += (lift.sent - risen) / order
+		jet.delayMs = clamp((lift.total / lift.count) * 1000, 0, 400)
+	}
+	lift.sent += order * dt
+}
+
+// 機体を描く位置を決める。
+// サーバーが知っている操縦者の位置は通信の遅れの分だけ古く、そのまま描くと機体が画面の中で
+// 前後左右に泳ぐ。まだ位置に表れていない速度指令は手元に残っているので、それを足して
+// 「機体が画面に映る瞬間の、本人の位置」に合わせる。
+const trackPosition = (jet, seen, want, now, dt) => {
+	const moved = sub(seen, jet.lastSeen).map((v) => v / dt)
+	jet.lastSeen = seen
+	if (now < jet.takeoffUntil && !CFG.leadMs) {
+		measureDelay(jet, seen[1], want[1], dt)
+	}
+
+	// いまの位置に表れている指令（expected）と、まだ表れていない指令の合計（pending）
+	const pending = [0, 0, 0]
+	let rest = jet.delayMs / 1000
+	let expected = want
+	for (const order of jet.orders) {
+		const used = Math.min(rest, order.dt)
+		for (let k = 0; k < 3; k++) {
+			pending[k] += order.vel[k] * used
+		}
+		expected = order.vel
+		rest -= used
+		if (rest <= 0) {
+			break
+		}
+	}
+	jet.order = want
+	jet.orders.unshift({ vel: want, dt })
+	jet.orders.length = Math.min(jet.orders.length, 12)
+
+	jet.vel = add(jet.vel, sub(moved, jet.vel), 0.3)
+	const speed = len(expected)
+	jet.flow += ((speed > 2 ? clamp(dot(moved, expected) / (speed * speed), 0, 2) : 1) - jet.flow) * 0.25
+	// 壁などで止められている間は、指令どおりに進んでいないので先読みを弱める
+	const flow = clamp(jet.flow * 2, 0, 1)
+
+	// 受信する位置は細かく揺れるので、指令どおりに進めた位置へなだらかに寄せる
+	const guess = add(jet.center, expected, dt * flow)
+	const error = sub(seen, guess)
+	jet.center = len(error) > 10 ? seen : add(guess, error, 0.3)
+	jet.lead = add(pending, want, CFG.renderDelayMs / 1000).map((v) => v * flow)
+	return { moved, expected }
+}
+
 const tickFlight = (jet, now, dt) => {
 	const pid = jet.pilot
 	if (!api.playerIsInGame(pid) || !api.isAlive(pid)) {
@@ -1202,37 +1392,32 @@ const tickFlight = (jet, now, dt) => {
 	const mixed = add(jet.forward, sub(view, jet.forward), CFG.turnRate)
 	jet.forward = len(mixed) < 0.1 ? view : norm(mixed, view)
 	updateAttitude(jet)
-	const yawRate = nearAngle(jet.yaw - oldYaw, 0) / dt
-	jet.roll += (clamp(-yawRate * 0.45, -1.25, 1.25) - jet.roll) * 0.2
+	const turn = (nearAngle(jet.yaw - oldYaw, 0) / dt) * Math.hypot(jet.forward[0], jet.forward[2])
+	jet.roll += (clamp(-turn * 0.5, -1.2, 1.2) - jet.roll) * 0.3
 	updateAttitude(jet)
 
-	const targetSpeed = MODES[jet.mode].speed
-	jet.speed += (targetSpeed - jet.speed) * (targetSpeed > jet.speed ? CFG.accel : CFG.accel * 0.7)
+	jet.braking = api.isPlayerCrouching(pid)
+	const targetSpeed = jet.braking ? 0 : MODES[jet.mode].speed
+	jet.speed += (targetSpeed - jet.speed) * (jet.braking ? CFG.brake : CFG.accel)
 
 	const feet = api.getPosition(pid)
 	const seen = [feet[0], feet[1] + FLY_CENTER_Y, feet[2]]
 	const want = jet.forward.map((v) => v * jet.speed)
-	if (now < jet.takeoffUntil) {
-		want[1] = Math.max(want[1], 5)
+	if (now < jet.liftOffAt) {
+		jet.speed = 0
+		want.fill(0)
+	} else if (now < jet.takeoffUntil) {
+		want[1] = Math.max(want[1], TAKEOFF_SPEED)
 	}
 	if (seen[1] > CFG.maxAltitude) {
 		want[1] = Math.min(want[1], 0)
 	}
 	api.setVelocity(pid, want[0], want[1], want[2])
 
-	// 受信する位置は細かく揺れるので、実測速度で進めた位置へなだらかに寄せる
-	const moved = sub(seen, jet.lastSeen).map((v) => v / dt)
-	jet.lastSeen = seen
-	jet.vel = add(jet.vel, sub(moved, jet.vel), 0.3)
-	const guess = add(jet.center, jet.vel, dt)
-	const error = sub(seen, guess)
-	jet.center = len(error) > 10 ? seen : add(guess, error, 0.3)
-	if (len(jet.vel) > CFG.afterburnerSpeed * 2) {
-		jet.vel = want
-	}
+	const { moved, expected } = trackPosition(jet, seen, want, now, dt)
 	placeJet(jet)
 
-	checkCrash(jet, moved, want, seen, now)
+	checkCrash(jet, moved, expected, seen, now)
 	if (jet.state !== "flying") {
 		return
 	}
@@ -1241,15 +1426,18 @@ const tickFlight = (jet, now, dt) => {
 		fireGun(jet, now)
 	}
 	flightEffects(jet, now)
+	if (tickCount % 4 === 0 && CFG.bombSight && api.getSelectedInventorySlotI(pid) === 5) {
+		drawBombSight(jet)
+	}
 	if (tickCount % 5 === 0) {
 		updateHud(jet, now)
 	}
 }
 
 // 進みたい方向に進めず、かつ目の前に固体ブロックがあるときだけ衝突とみなす（回線の遅れと区別する）
-const checkCrash = (jet, moved, want, seen, now) => {
-	const speed = len(want)
-	const progress = dot(moved, want) / (speed * speed || 1)
+const checkCrash = (jet, moved, expected, seen, now) => {
+	const speed = len(expected)
+	const progress = dot(moved, expected) / (speed * speed || 1)
 	if (speed < CFG.hoverSpeed + 5 || now < jet.graceUntil || progress > 0.35) {
 		jet.blockedTicks = 0
 		return
@@ -1258,7 +1446,7 @@ const checkCrash = (jet, moved, want, seen, now) => {
 	if (jet.blockedTicks < 4) {
 		return
 	}
-	const dir = norm(want, jet.forward)
+	const dir = norm(expected, jet.forward)
 	const near = [-0.9, 0, 0.7].some((h) => blockDistance([seen[0], seen[1] + h, seen[2]], dir, 2.2) >= 0)
 	if (!near) {
 		return
@@ -1267,6 +1455,7 @@ const checkCrash = (jet, moved, want, seen, now) => {
 	jet.speed = 0
 	setMode(jet, 0, now)
 	jet.graceUntil = now + 1500
+	say(jet.pilot, "衝突しました。向きを変えてジャンプキーで再加速できます", "#ffcf6b")
 	sound("carCrash", 0.9, 0.9, jet.center, 80)
 	api.shakePlayerCamera(jet.pilot, 0.8, 500)
 	damageJet(jet, speed * CFG.crashDamagePerSpeed, null, now)
@@ -1336,9 +1525,10 @@ const updateHud = (jet, now) => {
 	const flare = now < jet.flareUntil ? "作動中" : wait(jet.flareReadyAt)
 	const rows = [
 		["機体HP  " + hp + " / " + CFG.jetHp, hpColor],
-		["速度モード  " + mode.name, mode.color],
+		["速度モード  " + (jet.braking ? "減速中" : mode.name), jet.braking ? "#ffd86b" : mode.color],
 		["高度  " + Math.round(jet.center[1] - FLY_CENTER_Y), "#ffffff"],
 		["ミサイルCT  " + wait(jet.missileReadyAt), now >= jet.missileReadyAt ? "#8fe388" : "#ffb36b"],
+		["爆弾CT  " + wait(jet.bombReadyAt), now >= jet.bombReadyAt ? "#8fe388" : "#ffb36b"],
 		["フレアCT  " + flare, now >= jet.flareReadyAt ? "#8fe388" : "#ffb36b"],
 	]
 	const key = JSON.stringify(rows)
@@ -1399,20 +1589,20 @@ const jetTick = (ms) => {
 			}
 		}
 	}
-	for (const m of [...missiles]) {
+	for (const shot of [...projectiles]) {
 		try {
-			tickMissile(m, now, dt)
+			tickShot(shot, now, dt)
 		} catch (e) {
 			logError(e)
-			removeMissile(m)
+			removeShot(shot)
 		}
 	}
-	for (const [pid, chute] of [...parachutes]) {
+	for (const [pid, glide] of [...gliders]) {
 		try {
-			tickParachute(pid, chute, now, dt)
+			tickGlide(pid, glide, now)
 		} catch (e) {
 			logError(e)
-			endParachute(pid)
+			endGlide(pid)
 		}
 	}
 	while (joinChecks.length && joinChecks[0].at <= now) {
@@ -1490,7 +1680,11 @@ const onLeave = (pid) => {
 			removeJet(other)
 		}
 	}
-	endParachute(pid)
+	const glide = gliders.get(pid)
+	if (glide) {
+		endGlide(pid)
+		saveBackup(pid, { slots: glide.slots, opts: glide.opts })
+	}
 	altInput.delete(pid)
 	lastSummonAt.delete(pid)
 	if (entitiesDirty) {
@@ -1500,8 +1694,8 @@ const onLeave = (pid) => {
 
 const shutdown = () => {
 	const now = api.now()
-	for (const m of [...missiles]) {
-		removeMissile(m)
+	for (const shot of [...projectiles]) {
+		removeShot(shot)
 	}
 	for (const jet of [...jets]) {
 		if (jet.pilot) {
@@ -1509,8 +1703,8 @@ const shutdown = () => {
 		}
 		removeJet(jet)
 	}
-	for (const pid of [...parachutes.keys()]) {
-		endParachute(pid)
+	for (const pid of [...gliders.keys()]) {
+		endGlide(pid)
 	}
 	saveEntityList(now)
 }
@@ -1560,6 +1754,15 @@ onPlayerClickUp = mark((playerId, wasAltClick, x, y, z, block, targetEId) => {
 	return prevClickUp(playerId, wasAltClick, x, y, z, block, targetEId)
 })
 
+const prevJump = existing(typeof onPlayerJump === "undefined" ? null : onPlayerJump)
+onPlayerJump = mark((playerId) => {
+	const jet = pilotJet.get(playerId)
+	if (jet) {
+		safe(() => toggleBoost(jet, api.now()))
+	}
+	return prevJump(playerId)
+})
+
 const prevJoin = existing(typeof onPlayerJoin === "undefined" ? null : onPlayerJoin)
 onPlayerJoin = mark((playerId, fromGameReset) => {
 	prevJoin(playerId, fromGameReset)
@@ -1590,7 +1793,7 @@ onAttemptKillPlayer = mark((killedPlayer, attackingLifeform) => {
 				explosionEffect(jet.center, 1)
 				removeJet(jet)
 			}
-			endParachute(killedPlayer)
+			endGlide(killedPlayer)
 		})
 	}
 	return result
@@ -1650,7 +1853,7 @@ onEntityDeleted = mark((eId, entityType) => {
 
 const prevDrop = existing(typeof onPlayerDropItem === "undefined" ? null : onPlayerDropItem)
 onPlayerDropItem = mark((playerId, x, y, z, itemName, itemAmount, fromIdx) => {
-	if (pilotJet.has(playerId) && fromIdx < TOOL_COUNT) {
+	if ((pilotJet.has(playerId) && fromIdx < TOOL_COUNT) || (gliders.has(playerId) && fromIdx === 0)) {
 		return "preventDrop"
 	}
 	return prevDrop(playerId, x, y, z, itemName, itemAmount, fromIdx)

@@ -60,7 +60,8 @@ const CFG = {
 	heal: { radius: 5, amount: 40, cooldownSec: 15 },
 
 	// --- 兵器の出撃枠（jet は、ステルス戦闘機と対地攻撃機の合計） ---
-	jet: { maxPerTeam: 2, lostCooldownSec: 60, runwayOnly: true },
+	// 撃墜されるか空中で脱出すると、lostCooldownSec 秒で自動的に復活する。price のコインを払えば、待たずにすぐ出撃できる
+	jet: { maxPerTeam: 2, lostCooldownSec: 120, runwayOnly: true, price: { stealth: 60, attacker: 80 } },
 	transport: { maxPerTeam: 1, lostCooldownSec: 60 },
 	tank: { maxPerTeam: 3, lostCooldownSec: 60 },
 
@@ -689,7 +690,7 @@ const createShops = () => {
 	addCategory(SHOP_SUPPLY, "物資", "試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります", 5, supplies)
 	addCategory(SHOP_VOTE, "モード投票", "次の試合のモードを決めます。いちばん票の多いモードで始まります", 4, MODES, "投票")
 	addCategory(SHOP_TITLE, "称号", "名札とランキングに出る称号を選びます", 3, TITLES, "名乗る")
-	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します", 2, SORTIES, "出撃")
+	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます", 2, SORTIES, "出撃")
 	addCategory(SHOP_SPAWN, "出撃地点", "復活する場所を選びます", 1, SPAWN_CHOICES, "選ぶ")
 }
 const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
@@ -1083,6 +1084,7 @@ const updateMatch = (now) => {
 	for (const id of api.getPlayerIds()) {
 		if (teamOf[id]) {
 			safe(() => checkArea(id, now))
+			Object.values(desks).forEach((desk) => desk.second(id, now))
 			safe(() => restoreSkillItem(id))
 		}
 	}
@@ -1406,7 +1408,31 @@ const loadDamage = () => {
 const createSortieDesk = ({ label, unit = "機", settings, zoneName, inZone }) => {
 	const active = new Map() // 出撃中のプレイヤーID -> チーム
 	const readyAt = new Map() // プレイヤーID -> 次に出撃できる時刻
+	const waitOf = (id) => Math.max(0, Math.ceil(((readyAt.get(id) || 0) - api.now()) / 1000))
 	return {
+		label,
+		waitOf, // 復活までの残り秒数。待っていなければ 0
+		priceOf: (key) => (settings.price && settings.price[key]) || 0, // すぐ出撃するときの値段。0 なら買えない
+		// 復活を待たずに run で出撃する。出撃できなければ、待ち時間を元に戻して false を返す
+		skipWait(id, run) {
+			const until = readyAt.get(id)
+			readyAt.delete(id)
+			try {
+				run()
+			} finally {
+				if (!active.has(id) && until) {
+					readyAt.set(id, until)
+				}
+			}
+			return active.has(id)
+		},
+		// 待ち時間が終わったら知らせる
+		second(id, now) {
+			if (readyAt.has(id) && now >= readyAt.get(id)) {
+				readyAt.delete(id)
+				say(id, `${label}が復活しました。自陣の${zoneName}から無料で出撃できます`, "#8fe388")
+			}
+		},
 		// 出撃できない理由。出撃できるなら ""
 		refusal(id) {
 			const team = teamOf[id]
@@ -1416,9 +1442,9 @@ const createSortieDesk = ({ label, unit = "機", settings, zoneName, inZone }) =
 			if (!playing() || !team) {
 				return `${label}は試合中だけ出撃できます`
 			}
-			const wait = Math.ceil(((readyAt.get(id) || 0) - api.now()) / 1000)
+			const wait = waitOf(id)
 			if (wait > 0) {
-				return `${label}を整備中です。残り${wait}秒`
+				return `${label}は復活待ちです。残り${wait}秒${settings.price ? "。ショップの「兵器出撃」でコインを払えば、すぐ出撃できます" : ""}`
 			}
 			if ([...active].filter(([other, side]) => other !== id && side === team).length >= settings.maxPerTeam) {
 				return `${label}は1チーム同時に${settings.maxPerTeam}${unit}までです`
@@ -1467,6 +1493,34 @@ const launch = (id, key) => {
 	} else if (match.ready && teamOf[id]) {
 		const pads = group === "tank" ? tankPads : [group === "transport" ? transportPad : jetPad]
 		callVehicle("launchJetAt", id, pads.map((pad) => standAt(forTeam(teamOf[id], pad))), facingEnemy(teamOf[id]), key)
+	}
+}
+// ショップでの出撃。復活待ちの間に選んだときは、コインを払ってすぐ出撃する
+const buySortie = (id, key) => {
+	const desk = deskOf(SORTIES[key].group)
+	const price = desk.priceOf(key)
+	if (!playing() || !teamOf[id] || inVehicle(id) || !price || !desk.waitOf(id)) {
+		launch(id, key)
+		return
+	}
+	const profile = profileOf(id)
+	const { name } = SORTIES[key]
+	if (profile.coins < price) {
+		say(id, `コインが足りません。${name}は${price}コインです（いま ${profile.coins}コイン）。あと${desk.waitOf(id)}秒待てば無料で復活します`, "#ffcf6b")
+	} else if (desk.skipWait(id, () => launch(id, key))) {
+		addStats(id, { coins: -price })
+		saveProfile(id)
+		say(id, `${name}を${price}コインで買いました（残り ${profile.coins}コイン）`, "#8fe388")
+	}
+}
+// 復活待ちの間だけ、出撃ボタンを値段の表示に変える
+const showSortieShop = (id) => {
+	for (const [key, { group }] of Object.entries(SORTIES)) {
+		const desk = deskOf(group)
+		const price = desk.priceOf(key)
+		if (price) {
+			show(id, "sortie:" + key, { buyButtonText: playing() && desk.waitOf(id) ? `${price}コイン` : "出撃" }, (changes) => api.updateShopItemForPlayer(id, SHOP_SORTIE, key, changes))
+		}
 	}
 }
 
@@ -1546,6 +1600,7 @@ const hudText = (id, now) => {
 	}
 	const team = TEAMS[teamOf[id]]
 	const { red, blue } = match.tickets
+	const jetWait = desks.jet.waitOf(id)
 	const rallyLeft = Math.ceil((match.rallyUntil[teamOf[id]] - now) / 1000)
 	return [
 		title,
@@ -1554,6 +1609,7 @@ const hudText = (id, now) => {
 		...mode.status(), line(""),
 		line(`${team.name}  ${kit}`, team.color),
 		...(rallyLeft > 0 ? [line(`ラリー中  残り${rallyLeft}秒`, "#8fe388")] : []),
+		...(jetWait > 0 ? [line(`戦闘機  復活まで${jetWait}秒`, "#ffcf6b")] : []),
 		line(`キル ${profile.roundKills}  占領 ${profile.roundCaptures}`),
 		coins,
 	]
@@ -1571,6 +1627,7 @@ const LEADERBOARD = {
 const updateScreen = (id, now) => {
 	const profile = profileOf(id)
 	const active = playing() && !!teamOf[id]
+	safe(() => showSortieShop(id))
 	if (inVehicle(id)) {
 		delete profile.shown.RightInfoText // 搭乗中は兵器側が使う。降りたら書き直す
 	} else {
@@ -2503,7 +2560,7 @@ const SHOP_ACTIONS = {
 	[SHOP_TITLE]: [TITLES, chooseTitle],
 	[SHOP_SPAWN]: [SPAWN_CHOICES, chooseSpawn],
 	[SHOP_SORTIE]: [SORTIES, (id, key) => {
-		launch(id, key)
+		buySortie(id, key)
 		if (inVehicle(id)) {
 			api.openShop(id, true) // 乗れたら、開いているショップを閉じて操縦できるようにする
 		}

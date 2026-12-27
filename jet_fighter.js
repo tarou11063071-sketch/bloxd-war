@@ -1411,6 +1411,7 @@ const leaveJet = (pid, now) => {
 		evacuate(jet, true, now)
 		releaseRider(m, "glide", now)
 		explosionEffect(jet.center, 0.7)
+		askWar("onWarJetLost", jet.owner, true, type.group) // 空中で乗り捨てた機体は、撃墜と同じ扱いにする
 		removeJet(jet)
 		say(pid, "緊急脱出しました。グライダーで見ている方向へ滑空できます")
 		return

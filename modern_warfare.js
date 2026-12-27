@@ -88,7 +88,10 @@ const CFG = {
 	jetAreaMargin: 80, // 戦闘機は、戦場の端からこの距離まで外に出てよい
 
 	// --- 建築の速さ ---
-	build: { rectsPerTick: 12, blocksPerTick: 15000 },
+	build: {
+		rectBlocks: 360, // 1回の命令（setBlockRect）で置ける数。Bloxd の上限が360なので、これより増やさない
+		rectsPerTick: 30, // 1tickに出す命令の数。建築中に重いときは減らす
+	},
 
 	// --- 戦場の座標 ---
 	// origin のほかは、すべて origin からのずれ（ブロック）。origin の y が地面のブロックの高さになる。
@@ -1372,8 +1375,19 @@ const tickRepairs = () => {
 // 控えを失った区画を、読み込まれた所から1組ずつ設計図どおりに建て直す
 const restoreTiles = () => {
 	const i = restoreGroups.findIndex((jobs) => jobs.every(({ from }) => api.isBlockInLoadedChunk(from[0], from[1], from[2])))
-	if (i >= 0) {
-		restoreGroups[i].forEach(({ from, to, block }) => api.setBlockRect(from, to, block))
+	if (i < 0) {
+		return
+	}
+	const jobs = restoreGroups[i]
+	let left = CFG.build.rectsPerTick
+	while (left > 0 && jobs.length > 0 && !api.isNearInterrupt()) {
+		const { block } = jobs[0]
+		const pieces = splitRect(jobs[0], CFG.build.rectBlocks)
+		pieces.forEach((piece) => api.setBlockRect(piece.from, piece.to, block))
+		left -= pieces.length
+		jobs.shift()
+	}
+	if (jobs.length === 0) {
 		restoreGroups.splice(i, 1)
 		flags.forEach((flag) => (flag.painted = ""))
 	}
@@ -2258,12 +2272,45 @@ const builder = {
 	running: false,
 	jobs: [],
 	next: 0,
+	pieces: [], // いまの作業を、1回の命令で置ける大きさに切り分けた残り
+	rectBlocks: 0,
+	rectsPerTick: 0,
+	failures: 0,
 	by: null, // 建築を始めた管理者。遠い場所を読み込ませるため、作業場所の上空へ連れていく
 	plan: null, // 確認待ちの建築 { word, origin, until }
 	place: null, // 前に建てた場所。!buildwar で同じ場所に建て直すのに使う
 	waitTicks: 0,
 	saidPercent: 0,
 	percent: () => Math.floor((builder.next / Math.max(1, builder.jobs.length)) * 100),
+}
+// 直方体を、1回の命令で置ける大きさに切り分ける。いちばん少ない数で済む切り方を選ぶ
+const AXIS_ORDERS = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]]
+const splitRect = ({ from, to }, limit) => {
+	const size = from.map((v, i) => to[i] - v + 1)
+	let step = null
+	let fewest = Infinity
+	for (const order of AXIS_ORDERS) {
+		const lengths = [1, 1, 1]
+		let room = limit
+		for (const axis of order) {
+			lengths[axis] = Math.min(size[axis], room)
+			room = Math.floor(room / lengths[axis])
+		}
+		const count = size.reduce((n, v, i) => n * Math.ceil(v / lengths[i]), 1)
+		if (count < fewest) {
+			fewest = count
+			step = lengths
+		}
+	}
+	const pieces = []
+	for (let y = from[1]; y <= to[1]; y += step[1]) {
+		for (let x = from[0]; x <= to[0]; x += step[0]) {
+			for (let z = from[2]; z <= to[2]; z += step[2]) {
+				pieces.push({ from: [x, y, z], to: [x, y, z].map((v, i) => Math.min(v + step[i] - 1, to[i])) })
+			}
+		}
+	}
+	return pieces
 }
 // 読み込みの単位（32ブロック四方）で切り分け、同じ場所の作業を1つの組にまとめる。順番は同じ場所の中で保たれる
 const groupJobs = (plan) => {
@@ -2283,7 +2330,7 @@ const groupJobs = (plan) => {
 					if (!groups.has(key)) {
 						groups.set(key, { cx, cz, jobs: [] })
 					}
-					groups.get(key).jobs.push({ from, to, block, size: to.reduce((n, v, i) => n * (v - from[i] + 1), 1) })
+					groups.get(key).jobs.push({ from, to, block })
 				}
 			}
 		}
@@ -2325,7 +2372,7 @@ const requestBuild = (id, now, typed) => {
 		return
 	}
 	setOrigin(plan.origin)
-	Object.assign(builder, { running: true, by: id, jobs: groupJobs(createPlan()).flat(), next: 0, waitTicks: 0, saidPercent: 0, plan: null })
+	Object.assign(builder, { running: true, by: id, jobs: groupJobs(createPlan()).flat(), next: 0, pieces: [], rectBlocks: CFG.build.rectBlocks, rectsPerTick: CFG.build.rectsPerTick, failures: 0, waitTicks: 0, saidPercent: 0, plan: null })
 	saveBuiltPlace(0)
 	forgetDamage()
 	removeNpcs()
@@ -2337,21 +2384,49 @@ const requestBuild = (id, now, typed) => {
 // 建築する管理者を、作業場所の上空に浮かせておく
 const hoverBuilder = (id) => api.setClientOptions(id, { invincible: true, gravityMultiplier: 0 })
 
+// 1つ置く。Bloxd に断られたら false を返し、次の tick に量を減らしてやり直す
+const placeRect = (from, to, block) => {
+	try {
+		api.setBlockRect(from, to, block)
+		return true
+	} catch (error) {
+		builder.failures++
+		const max = Number((/([0-9]+) is the max/.exec(String(error)) || [])[1])
+		if (max > 0 && max < builder.rectBlocks) {
+			builder.rectBlocks = max // 1回に置ける数の上限が変わったとき
+		} else {
+			builder.rectsPerTick = Math.max(1, Math.floor(builder.rectsPerTick / 2))
+			builder.rectBlocks = builder.failures > 5 ? Math.max(1, Math.floor(builder.rectBlocks / 2)) : builder.rectBlocks
+		}
+		builder.pieces = []
+		if (builder.failures === 1 || builder.failures === 20) {
+			logError("建築の命令を断られたため、量を減らして続けます: " + error)
+		}
+		return false
+	}
+}
 const tickBuilder = (now) => {
-	let blocks = 0
-	for (let n = 0; n < CFG.build.rectsPerTick && builder.next < builder.jobs.length; n++) {
+	for (let n = 0; n < builder.rectsPerTick && builder.next < builder.jobs.length; n++) {
 		const job = builder.jobs[builder.next]
 		if (!api.isBlockInLoadedChunk(job.from[0], job.from[1], job.from[2])) {
 			loadPlace(job)
 			return
 		}
-		if (blocks > 0 && (blocks + job.size > CFG.build.blocksPerTick || api.isNearInterrupt())) {
+		if (n > 0 && api.isNearInterrupt()) {
 			break
 		}
-		api.setBlockRect(job.from, job.to, job.block)
-		blocks += job.size
-		builder.next++
+		if (builder.pieces.length === 0) {
+			builder.pieces = splitRect(job, builder.rectBlocks)
+		}
+		const { from, to } = builder.pieces[builder.pieces.length - 1]
+		if (!placeRect(from, to, job.block)) {
+			return
+		}
+		builder.pieces.pop()
 		builder.waitTicks = 0
+		if (builder.pieces.length === 0) {
+			builder.next++
+		}
 	}
 	const percent = builder.percent()
 	if (percent >= builder.saidPercent + 20 && percent < 100) {

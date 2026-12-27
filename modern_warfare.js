@@ -4043,9 +4043,10 @@ const COMMANDS = {
 		say(id, "!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます")
 		say(id, "Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
-		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは !eject")
+		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
+		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
-		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで使い、2番目のスロットか !eject で離れます")
+		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
 		if (isAdmin(id)) {
 			say(id, "管理者: !buildwar here 足元に戦場を建築   !buildhq 攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える")

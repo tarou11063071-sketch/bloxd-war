@@ -5,6 +5,8 @@
 //          既存の tick / onPlayerChat などがあっても上書きせず、先に既存側を
 //          呼んでから戦闘機側の処理を行う。
 // 召喚   : チャットで !jet    脱出 : !eject またはスロット4
+// 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
+//          試合情報の表示が自動で有効になる。単体でもそのまま動く
 // ============================================================================
 ;(() => {
 // ============================================================================
@@ -22,7 +24,7 @@ const CFG = {
 
 	// --- 機体 ---
 	jetHp: 200,
-	jetScale: 1,
+	jetScale: 1.4, // 機体の大きさ。操縦席に体が収まるよう 1.3 以上を推奨
 	incomingDamageMult: 1, // パイロットが受けるはずだったダメージを機体HPへ移すときの倍率
 	crashDamagePerSpeed: 2.5, // 地形衝突ダメージ = 衝突時の速度 x この値
 	pilotDamageOnDestroy: 30, // 撃墜されたパイロットへのダメージ（0で無効）
@@ -68,7 +70,7 @@ const CFG = {
 	gliderMaxMs: 300000, // 着地しなくてもグライダーを片付けるまでの時間
 
 	// --- 運用 ---
-	maxJets: 10, // 同時に存在できる機体数（1機につきメッシュ8個 + エンジン音1個）
+	maxJets: 10, // 同時に存在できる機体数（1機につきメッシュ10個 + エンジン音1個）
 	maxProjectiles: 20, // 同時に飛べるミサイルと爆弾の合計
 	boardRange: 6,
 	parkedDespawnMs: 120000, // 誰も乗っていない機体が自動で消えるまでの時間
@@ -80,13 +82,13 @@ const CFG = {
 	// 視点。7キーを押すたびに上から順に切り替わる（増減・並べ替えも可。先頭が最初の視点）
 	// zoom はカメラを後ろへ離す距離で、0 は一人称。lift は自機が照準に重ならないようカメラを上げる量
 	views: [
-		{ name: "標準", zoom: 13, lift: 3 },
-		{ name: "遠め", zoom: 22, lift: 5 },
+		{ name: "標準", zoom: 18, lift: 4 },
+		{ name: "遠め", zoom: 28, lift: 6.5 },
 		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
 	],
-	hidePilot: true, // 操縦中はパイロットの体を隠す
+	hidePilot: true, // 飛行中、ほかの人の画面でだけ操縦者の体を隠す（通信の遅れで機体の外に見えるため）
 	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
-	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ
+	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ。速く飛ぶと体が座席より前に出るなら増やし、後ろに出るなら減らす
 	hideDist: 200,
 
 	// --- 操縦アイテム（スロット0から6） ---
@@ -124,17 +126,21 @@ const WEAPONS = {
 // ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]。
 // spin は rot より先にかける回転で、尾翼を板の面の中で45度回して菱形にするのに使う。
 // 少ないメッシュで形を出す工夫:
-//   胴体   角を上に向けた2本の角材を前で重ねてハの字に開き、細い首と左右のエンジンを作る
+//   胴体   角を上に向けた2本の角材をハの字に開き、細い首と左右のエンジンを作る
+//   操縦席 太い角材1本に腰から下を沈め、背もたれと、透ける風防を重ねる
 //   主翼   正方形の薄い板1枚を45度回し、左右の後退翼と、ノズルの間の尾部まで兼ねる
 //   尾翼   斜めに寝かせた2枚で、水平尾翼と垂直尾翼を兼ねる
 const DEG = Math.PI / 180
 const GRAY_DARK = [104, 113, 124]
 const GRAY_LIGHT = [128, 137, 148]
+const SEAT = [0, 0.36, 1.2] // 座席。ここに操縦者の首が来る
 const PARTS = [
 	{ key: "bodyR", size: [0.42, 0.42, 6.9], pos: [0.35, 0, -0.25], rot: [1.5 * DEG, -6.2 * DEG, 45 * DEG], color: GRAY_DARK },
 	{ key: "bodyL", size: [0.42, 0.42, 6.9], pos: [-0.35, 0, -0.25], rot: [1.5 * DEG, 6.2 * DEG, 45 * DEG], color: GRAY_DARK },
-	{ key: "nose", size: [0.26, 0.26, 2.6], pos: [0, -0.02, 3.1], rot: [5 * DEG, 0, 45 * DEG], color: GRAY_DARK },
-	{ key: "canopy", size: [0.5, 0.5, 2.6], pos: [0, 0.3, 1.35], rot: [8 * DEG, 0, 45 * DEG], color: [50, 120, 160], opacity: 0.8 },
+	{ key: "cockpit", size: [0.64, 0.64, 2.9], pos: [0, -0.08, 1.4], rot: [3 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "nose", size: [0.36, 0.36, 2.3], pos: [0, -0.14, 3.5], rot: [4 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "seat", size: [0.56, 0.7, 0.13], pos: [0, 0.2, 0.92], rot: [-8 * DEG, 0, 0], color: [66, 62, 58] },
+	{ key: "canopy", size: [0.86, 0.86, 2], pos: [0, 0.2, 1.45], rot: [7 * DEG, 0, 45 * DEG], color: [120, 190, 220], opacity: 0.4, flyingOpacity: 0.9 },
 	{ key: "wing", size: [4.2, 0.14, 4.2], pos: [0, 0.12, -1.2], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
 	{ key: "finR", size: [0.09, 1.75, 1.75], pos: [1.5, 0.75, -2.7], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
 	{ key: "finL", size: [0.09, 1.75, 1.75], pos: [-1.5, 0.75, -2.7], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
@@ -145,11 +151,12 @@ const WINGTIPS = [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]]
 const NOZZLE_GLOW = [null, [64, 30, 18], [255, 84, 16]] // MODES と同じ並び
 
 const EYE_HEIGHT = 1.5
-const FLY_CENTER_Y = 1 // プレイヤーの足元から機体中心までの高さ
-const PARKED_CENTER_Y = 0.6 // 駐機中の、地面から機体中心までの高さ
-const HIT_HALF = [2.9, 0.9, 4.2].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
+const NECK_HEIGHT = 1.57 // プレイヤーの足元から首までの高さ（ゲーム画面の写真から計測）
+const PARKED_CENTER_Y = 0.6 * CFG.jetScale // 駐機中の、地面から機体中心までの高さ
+const HIT_HALF = [2.9, 0.9, 4.4].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
 // ゲーム側の回転は、縦とロールの向きがこのコードの計算と逆（ゲーム画面の写真と照合して確認済み）
 const ROT_SIGN = [-1, 1, -1]
+const MAX_ROLL = 1 // 旋回で機体を傾ける最大の角度（ラジアン）。大きいほど操縦者の体が座席からはみ出す
 const TAKEOFF_SPEED = 5 // 離陸直後に最低限上昇する速さ
 const HOLD_GAP_MS = 260 // この間隔以内の右クリックは「押しっぱなし」とみなす
 const TOOL_COUNT = CFG.tools.length
@@ -212,6 +219,15 @@ const safe = (fn, fallback) => {
 		logError(e)
 		return fallback
 	}
+}
+// チーム戦の World Code が公開している関数を呼ぶ。無ければ undefined（単体でも動く）
+const askWar = (name, ...args) => {
+	const fn = globalThis[name]
+	return typeof fn === "function" ? safe(() => fn(...args), undefined) : undefined
+}
+const isAlly = (a, b) => {
+	const team = a && b && a !== b ? askWar("getWarTeam", a) : null
+	return !!team && team === askWar("getWarTeam", b)
 }
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 const add = (a, b, s) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
@@ -545,6 +561,14 @@ const partOpts = (part, glow) => ({
 	...(glow ? { diffuseColor: glow, emissiveColor: glow } : shade(part.color)),
 })
 
+// 風防の濃さ。飛行中は、ほかの人から見ると操縦者の体が遅れて機体の外に見えてしまうので体を隠し、
+// 空の座席が目立たないよう風防も濃くする。操縦者本人には showPartToPilot で透けたまま見せる
+const tintPart = (jet, index) => {
+	const { opacity, flyingOpacity } = PARTS[index]
+	if (opacity) {
+		safe(() => api.setPlayerOpacity(jet.parts[index].id, jet.pilot ? flyingOpacity : opacity))
+	}
+}
 const createPart = (jet, index) => {
 	const part = PARTS[index]
 	const id = createBox(partOpts(part, null))
@@ -553,12 +577,10 @@ const createPart = (jet, index) => {
 	}
 	jet.parts[index] = { id, rot: [0, 0, 0] }
 	partJet.set(id, jet)
-	if (part.opacity) {
-		safe(() => api.setPlayerOpacity(id, part.opacity))
-	}
+	tintPart(jet, index)
 	setPartInteraction(jet, id)
-	if (jet.pilot && isCockpit(jet)) {
-		showPartToPilot(jet, index, false)
+	if (jet.pilot && (isCockpit(jet) || part.opacity)) {
+		showPartToPilot(jet, index, !isCockpit(jet))
 	}
 	return true
 }
@@ -586,11 +608,17 @@ const setPartInteraction = (jet, id) => {
 	})
 }
 const refreshInteraction = (jet) => {
+	PARTS.forEach((_, index) => jet.parts[index] && tintPart(jet, index))
 	for (const p of jet.parts) {
 		if (p) {
 			setPartInteraction(jet, p.id)
 		}
 	}
+}
+
+// 操縦者の首が座席に来るように、機体の中心を決める。機体は操縦者の首を軸に傾く
+const seatPilot = (jet) => {
+	jet.center = add(jet.neck, matVec(jet.mat, SEAT), -CFG.jetScale)
 }
 
 const placeJet = (jet) => {
@@ -615,8 +643,10 @@ const placeJet = (jet) => {
 }
 
 const removeJet = (jet) => {
+	if (jets.delete(jet) && jet.state !== "wreck") {
+		askWar("onWarJetLost", jet.owner, false)
+	}
 	jet.state = "removed"
-	jets.delete(jet)
 	for (let i = 0; i < jet.parts.length; i++) {
 		if (jet.parts[i]) {
 			deleteEntity(jet.parts[i].id, false)
@@ -639,7 +669,8 @@ const findGroundY = (x, y, z) => {
 	return y
 }
 
-const summonJet = (pid, now) => {
+// pad を渡すと、本人の前ではなく滑走路など決まった場所 { pos, dir } に出す
+const summonJet = (pid, now, pad) => {
 	if (pilotJet.has(pid)) {
 		say(pid, "すでに搭乗中です。降りるには !eject")
 		return
@@ -650,7 +681,7 @@ const summonJet = (pid, now) => {
 	const pos = api.getPosition(pid)
 	for (const jet of jets) {
 		if (jet.owner === pid && jet.state === "parked") {
-			if (len(sub(jet.center, pos)) <= CFG.boardRange + 2) {
+			if (len(sub(jet.center, pos)) <= CFG.boardRange + HIT_HALF[2]) {
 				boardJet(pid, jet, now)
 				return
 			}
@@ -665,9 +696,13 @@ const summonJet = (pid, now) => {
 		say(pid, "ワールド内の戦闘機が上限に達しています", "#ff8f8f")
 		return
 	}
-	const { dir } = api.getPlayerFacingInfo(pid)
+	if (askWar("canSpawnWarJet", pid) === false) {
+		say(pid, askWar("getWarJetRefusal", pid) || "今は戦闘機を出撃できません", "#ffcf6b")
+		return
+	}
+	const dir = (pad && pad.dir) || api.getPlayerFacingInfo(pid).dir
 	const flat = norm([dir[0], 0, dir[2]], [0, 0, 1])
-	const spot = add(pos, flat, 5.5)
+	const spot = pad ? pad.pos : add(pos, flat, 5.5 * CFG.jetScale)
 	const yaw = Math.atan2(flat[0], flat[2])
 	const jet = {
 		owner: pid,
@@ -675,7 +710,7 @@ const summonJet = (pid, now) => {
 		state: "parked",
 		hp: CFG.jetHp,
 		bombs: CFG.bombLoad,
-		center: [spot[0], findGroundY(spot[0], pos[1], spot[2]) + PARKED_CENTER_Y, spot[2]],
+		center: [spot[0], findGroundY(spot[0], pad ? spot[1] : pos[1], spot[2]) + PARKED_CENTER_Y, spot[2]],
 		vel: [0, 0, 0],
 		forward: flat,
 		yaw,
@@ -696,6 +731,7 @@ const summonJet = (pid, now) => {
 	}
 	jets.add(jet)
 	placeJet(jet)
+	askWar("onWarJetSpawned", pid)
 	lastSummonAt.set(pid, now)
 	sound("carEngineStart", 0.6, 0.8, jet.center, 40)
 	say(pid, "戦闘機を召喚しました。機体を右クリック、または近くでもう一度 !jet で搭乗")
@@ -761,10 +797,13 @@ const boardJet = (pid, jet, now) => {
 	pilotJet.set(pid, jet)
 	refreshInteraction(jet)
 
-	const seat = [jet.center[0], jet.center[1] - PARKED_CENTER_Y + 0.1, jet.center[2]]
+	const seat = add(jet.center, matVec(jet.mat, SEAT), CFG.jetScale)
+	const floor = jet.center[1] - PARKED_CENTER_Y
+	seat[1] = Math.max(seat[1] - NECK_HEIGHT, floor + 0.1) // 足が地面に埋まらない高さ
 	api.setPosition(pid, seat[0], seat[1], seat[2])
-	jet.center = [seat[0], seat[1] + FLY_CENTER_Y, seat[2]]
-	jet.lastSeen = jet.center
+	jet.neck = add(seat, [0, NECK_HEIGHT, 0], 1)
+	jet.lastSeen = jet.neck
+	seatPilot(jet)
 	// 乗る直前は機体を見下ろしているので、そのまま地面へ突っ込まないよう機首の少し上を向かせる
 	safe(() => api.setCameraDirection(pid, norm([jet.forward[0], 0.12, jet.forward[2]], jet.forward)))
 
@@ -790,9 +829,12 @@ const boardJet = (pid, jet, now) => {
 	altInput.set(pid, { at: now, slot: 1 })
 	safe(() => api.setPlayerPose(pid, "sitting"))
 	setView(jet, lastView.get(pid) || 0)
+	if (!isCockpit(jet)) {
+		showJetToPilot(jet, true)
+	}
 	if (CFG.hidePilot) {
 		safe(() => api.setTargetedPlayerSettingForEveryone(pid, "opacity", 0, true))
-		safe(() => api.setPlayerOpacityForOnePlayer(pid, pid, 0))
+		safe(() => api.setPlayerOpacityForOnePlayer(pid, pid, 1)) // 本人には、座席に座った自分が見える
 	}
 	jet.audio = safe(() => {
 		const c = jet.center
@@ -893,7 +935,7 @@ const leaveJet = (pid, now) => {
 	if (!jet) {
 		return
 	}
-	const feet = [jet.center[0], jet.center[1] - FLY_CENTER_Y + 0.2, jet.center[2]]
+	const feet = add(jet.neck, [0, 0.2 - NECK_HEIGHT, 0], 1)
 	const ground = blockDistance(feet, [0, -1, 0], 2.5)
 	if (ground < 0 || jet.speed > CFG.hoverSpeed + 4) {
 		releasePilot(jet, true, now)
@@ -914,11 +956,11 @@ const leaveJet = (pid, now) => {
 		audio: null, state: "parked", vel: [0, 0, 0], roll: 0,
 		mat: eulerToMat(0, jet.yaw, 0), parkedUntil: now + CFG.parkedDespawnMs,
 	})
-	jet.center = [feet[0], feet[1] - ground + PARKED_CENTER_Y, feet[2]]
+	jet.center = [jet.center[0], feet[1] - ground + PARKED_CENTER_Y, jet.center[2]]
 	setNozzleGlow(jet, 0)
 	refreshInteraction(jet)
 	placeJet(jet)
-	const side = matVec(jet.mat, [3.2, 0, 0])
+	const side = matVec(jet.mat, [1.8 * CFG.jetScale, 0, 0])
 	const exit = [feet[0] + side[0], feet[1] + 0.2, feet[2] + side[2]]
 	if (!api.getBlockSolidity(exit.map(Math.floor)) && !api.getBlockSolidity(Math.floor(exit[0]), Math.floor(exit[1]) + 1, Math.floor(exit[2]))) {
 		api.setPosition(pid, exit[0], exit[1], exit[2])
@@ -931,6 +973,9 @@ const leaveJet = (pid, now) => {
 // ============================================================================
 const damageJet = (jet, amount, attackerId, now) => {
 	if (jet.state === "wreck" || jet.state === "removed" || !(amount > 0) || now < (jet.invulnUntil || 0)) {
+		return false
+	}
+	if (isAlly(attackerId, jet.pilot || jet.owner)) {
 		return false
 	}
 	jet.hp -= now < (jet.flareUntil || 0) ? amount * CFG.flareDamageMult : amount
@@ -967,6 +1012,7 @@ const destroyJet = (jet, attackerId, now) => {
 	jet.audio = null
 	// 残骸は煙を引いて落ち、着地か時間切れで全メッシュを消す
 	jet.state = "wreck"
+	askWar("onWarJetLost", jet.owner, true)
 	jet.wreckUntil = now + 3000
 	refreshInteraction(jet)
 }
@@ -996,6 +1042,9 @@ const tickWreck = (jet, now, dt) => {
 // プレイヤー・モブへのダメージ。撃った本人がもういなければ自傷扱いにする
 const hurt = (attackerId, targetId, amount, item, cause, dir) =>
 	safe(() => {
+		if (isAlly(attackerId, targetId)) {
+			return false
+		}
 		const eId = api.playerIsInGame(attackerId) ? attackerId : targetId
 		const opts = {
 			eId, hitEId: targetId, attemptedDmgAmt: Math.max(1, Math.round(amount)), withItem: item,
@@ -1032,7 +1081,7 @@ const getTargets = () => {
 const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
 	let best = null
 	for (const t of getTargets()) {
-		if (t.id === shooterId) {
+		if (t.id === shooterId || isAlly(shooterId, t.id)) {
 			continue
 		}
 		const d = hitLifeform(from, dir, best ? best.dist : maxDist, t.feet, t.h, radius)
@@ -1041,7 +1090,7 @@ const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
 		}
 	}
 	for (const jet of jets) {
-		if (jet === ownJet || jet.state === "wreck") {
+		if (jet === ownJet || jet.state === "wreck" || isAlly(shooterId, jet.pilot || jet.owner)) {
 			continue
 		}
 		const d = hitJet(from, dir, best ? best.dist : maxDist, jet, radius * 0.5)
@@ -1072,7 +1121,7 @@ const aimFrom = (jet, muzzle, range) => {
 const fireGun = (jet, now) => {
 	const pid = jet.pilot
 	jet.barrel = -jet.barrel
-	const muzzle = add(jet.drawn, matVec(jet.mat, [0.3 * jet.barrel, -0.1, 4.1]), CFG.jetScale)
+	const muzzle = add(jet.drawn, matVec(jet.mat, [0.25 * jet.barrel, -0.1, 4.7]), CFG.jetScale)
 	const dir = jitter(aimFrom(jet, muzzle, CFG.gunRange), CFG.gunSpread)
 	const target = findTarget(muzzle, dir, CFG.gunRange, pid, jet, CFG.gunHitRadius)
 	const reach = target ? target.dist : CFG.gunRange
@@ -1178,7 +1227,7 @@ const rearmBombs = (jet, now) => {
 		return
 	}
 	jet.rearmAt = now + CFG.bombRearmMs
-	if (jet.speed < 1 && blockDistance(jet.center, [0, -1, 0], FLY_CENTER_Y + 3) >= 0) {
+	if (jet.speed < 1 && blockDistance(jet.center, [0, -1, 0], 4) >= 0) {
 		jet.bombs++
 		safe(() => api.playSound(jet.pilot, "carDoorClose", 0.5, 0.8))
 	}
@@ -1267,7 +1316,7 @@ const explode = (point, blockCenter, shot, now) => {
 		}
 	}
 	for (const jet of [...jets]) {
-		const dist = Math.max(0, len(sub(jet.center, point)) - 2)
+		const dist = Math.max(0, len(sub(jet.center, point)) - 2 * CFG.jetScale)
 		if (jet !== shot.jet && dist <= radius) {
 			if (damageJet(jet, damage * (1 - (dist / radius) * 0.8), shot.owner, now)) {
 				hits++
@@ -1460,9 +1509,10 @@ const trackPosition = (jet, seen, want, now, dt) => {
 	const flow = clamp(jet.flow * 2, 0, 1)
 
 	// 受信する位置は細かく揺れるので、指令どおりに進めた位置へなだらかに寄せる
-	const guess = add(jet.center, expected, dt * flow)
+	const guess = add(jet.neck, expected, dt * flow)
 	const error = sub(seen, guess)
-	jet.center = len(error) > 10 ? seen : add(guess, error, 0.3)
+	jet.neck = len(error) > 10 ? seen : add(guess, error, 0.3)
+	seatPilot(jet)
 	jet.lead = add(pending, want, CFG.renderDelayMs / 1000).map((v) => v * flow)
 	return { moved, expected }
 }
@@ -1482,7 +1532,7 @@ const tickFlight = (jet, now, dt) => {
 	jet.forward = len(mixed) < 0.1 ? view : norm(mixed, view)
 	updateAttitude(jet)
 	const turn = (nearAngle(jet.yaw - oldYaw, 0) / dt) * Math.hypot(jet.forward[0], jet.forward[2])
-	jet.roll += (clamp(-turn * 0.5, -1.2, 1.2) - jet.roll) * 0.3
+	jet.roll += (clamp(-turn * 0.5, -MAX_ROLL, MAX_ROLL) - jet.roll) * 0.3
 	updateAttitude(jet)
 
 	jet.braking = api.isPlayerCrouching(pid)
@@ -1490,7 +1540,7 @@ const tickFlight = (jet, now, dt) => {
 	jet.speed += (targetSpeed - jet.speed) * (jet.braking ? CFG.brake : CFG.accel)
 
 	const feet = api.getPosition(pid)
-	const seen = [feet[0], feet[1] + FLY_CENTER_Y, feet[2]]
+	const seen = [feet[0], feet[1] + NECK_HEIGHT, feet[2]]
 	const want = jet.forward.map((v) => v * jet.speed)
 	if (now < jet.liftOffAt) {
 		jet.speed = 0
@@ -1537,7 +1587,7 @@ const checkCrash = (jet, moved, expected, seen, now) => {
 		return
 	}
 	const dir = norm(expected, jet.forward)
-	const near = [-0.9, 0, 0.7].some((h) => blockDistance([seen[0], seen[1] + h, seen[2]], dir, 2.2) >= 0)
+	const near = [-1.47, -0.57, 0.13].some((h) => blockDistance([seen[0], seen[1] + h, seen[2]], dir, 2.2) >= 0)
 	if (!near) {
 		return
 	}
@@ -1616,11 +1666,12 @@ const updateHud = (jet, now) => {
 	const rows = [
 		["機体HP  " + hp + " / " + CFG.jetHp, hpColor],
 		["速度モード  " + (jet.braking ? "減速中" : mode.name), jet.braking ? "#ffd86b" : mode.color],
-		["高度  " + Math.round(jet.center[1] - FLY_CENTER_Y), "#ffffff"],
+		["高度  " + Math.round(jet.neck[1] - NECK_HEIGHT), "#ffffff"],
 		["ミサイルCT  " + wait(jet.missileReadyAt), now >= jet.missileReadyAt ? "#8fe388" : "#ffb36b"],
 		["爆弾  残り " + jet.bombs + " / " + CFG.bombLoad, jet.bombs > 0 ? "#8fe388" : "#ff7b7b"],
 		["フレアCT  " + flare, now >= jet.flareReadyAt ? "#8fe388" : "#ffb36b"],
 		["視点  " + CFG.views[jet.view].name, "#ffffff"],
+		...(askWar("getWarHudRows", jet.pilot) || []), // 試合の残り時間など
 	]
 	const key = JSON.stringify(rows)
 	if (key !== jet.hudText) {
@@ -1750,6 +1801,10 @@ const onAlt = (pid, targetEId) => {
 	}
 	const jet = findJetToBoard(pid, targetEId)
 	if (jet && jet.state === "parked") {
+		if (askWar("getWarTeam", jet.owner) !== askWar("getWarTeam", pid)) {
+			say(pid, "敵チームの戦闘機には乗れません", "#ffcf6b")
+			return true
+		}
 		boardJet(pid, jet, now)
 		return true
 	}
@@ -1804,6 +1859,32 @@ const shutdown = () => {
 // ============================================================================
 // 12. コールバック登録（既存の同名コールバックは残して先に呼ぶ）
 // ============================================================================
+// 対戦ゲーム側から使う関数
+globalThis.isJetPilot = (id) => pilotJet.has(id)
+globalThis.launchJetAt = (id, pos, dir) => {
+	const now = api.now()
+	summonJet(id, now, { pos, dir })
+	const jet = [...jets].find((j) => j.owner === id && j.state === "parked")
+	if (jet) {
+		boardJet(id, jet, now)
+	}
+}
+// 試合終了などで、その人の機体とグライダーを片付けて元の状態へ戻す
+globalThis.dismissJet = (id) => {
+	const jet = pilotJet.get(id)
+	if (jet) {
+		api.setVelocity(id, 0, 0, 0)
+		releasePilot(jet, false, api.now())
+		removeJet(jet)
+	}
+	endGlide(id)
+	for (const other of [...jets]) {
+		if (other.owner === id && !other.pilot && other.state === "parked") {
+			removeJet(other)
+		}
+	}
+}
+
 const existing = (fn) => (typeof fn === "function" && !fn.isJetCallback ? fn : () => undefined)
 const mark = (fn) => {
 	fn.isJetCallback = true

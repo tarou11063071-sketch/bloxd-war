@@ -9,7 +9,7 @@
 // 選択   : ロビーのNPCか、Bキーのショップで、兵科・モード投票・称号などを選ぶ
 // 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
 //          爆発や採掘で壊れた戦場は自動で直り、試合が終わると全部元どおりになる
-// 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !warhelp 一覧
+// 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !chat 全体・チームチャットの切替   !warhelp 一覧
 // 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !warstart すぐ開始   !warend 試合を終える
 // ============================================================================
 ;(() => {
@@ -359,6 +359,8 @@ const loadProfile = (id) => {
 		skillReadyAt: 0,
 		equipReadyAt: 0,
 		npcReadyAt: 0,
+		chatPicked: "all", // チャット欄で選んでいるチャンネル（all / team）
+		chatForced: null, // !chat で切り替えたチャンネル
 		outSince: null,
 		dirty: false,
 		shown: {}, // 画面に最後に送った内容。変わったときだけ送る
@@ -1009,6 +1011,7 @@ const joinMatch = (id, team, now) => {
 		waitingDeploy.add(id)
 	}
 	say(id, `あなたは${TEAMS[team].name}です。${mode.guide}`, TEAMS[team].color)
+	say(id, "チャット欄のボタンか !chat で、全体チャットとチームチャットを切り替えられます")
 }
 
 const startMatch = (now) => {
@@ -1624,10 +1627,58 @@ const LEADERBOARD = {
 	wins: { displayName: "勝利", sortPriority: 6 },
 	coins: { displayName: "コイン", sortPriority: 7 },
 }
+// --- チャット（全体・赤チーム・青チーム） ---
+// 選べるのは、全体と自分のチームだけ。相手チームのチャットは、送ることも見ることもできない
+const CHAT_ALL = { label: "全体", color: "#ffffff", bg: "rgba(70, 78, 88, 0.9)" }
+const chatInfo = (channel) => (TEAMS[channel] ? { label: TEAMS[channel].name, color: TEAMS[channel].color, bg: TEAMS[channel].tagColor } : CHAT_ALL)
+const showChatChannels = (id) =>
+	showOption(id, "chatChannels", ["all", teamOf[id]].filter(Boolean).map((channel) => {
+		const { label, bg } = chatInfo(channel)
+		return { channelName: channel, elementContent: label, elementBgColor: bg }
+	}))
+// チャット欄で選ばれているチャンネルを覚える。選び直したら、!chat での切替は取り消す
+const noteChatChannel = (id, channelName) => {
+	const profile = profileOf(id)
+	const picked = TEAMS[channelName] ? "team" : "all"
+	if (picked !== profile.chatPicked) {
+		profile.chatPicked = picked
+		profile.chatForced = null
+	}
+}
+const chatChannelOf = (id) => {
+	const { chatPicked, chatForced } = profileOf(id)
+	return (chatForced || chatPicked) === "team" && teamOf[id] ? teamOf[id] : "all"
+}
+const CHAT_WORDS = { all: "all", 全体: "all", team: "team", チーム: "team", red: "red", 赤: "red", 赤チーム: "red", blue: "blue", 青: "blue", 青チーム: "blue" }
+const switchChat = (id, word) => {
+	const team = teamOf[id]
+	const key = word.toLowerCase()
+	const asked = has(CHAT_WORDS, key) ? CHAT_WORDS[key] : null
+	if (word && !asked) {
+		say(id, "!chat だけで切り替わります。!chat 全体 / !chat チーム でも選べます", "#ffcf6b")
+	} else if (!team && asked !== "all") {
+		say(id, "チームチャットは、試合が始まってチームが決まると使えます", "#ffcf6b")
+	} else if (TEAMS[asked] && asked !== team) {
+		say(id, "相手チームのチャットは使えません", "#ffcf6b")
+	} else {
+		const toTeam = asked ? asked !== "all" : chatChannelOf(id) === "all"
+		profileOf(id).chatForced = toTeam ? "team" : "all"
+		const { label, color } = chatInfo(toTeam ? team : "all")
+		say(id, `チャットを「${label}」に切り替えました。${toTeam ? "味方だけに見えます" : "全員に見えます"}`, color)
+	}
+}
+// だれに、どの印を付けて届けるか
+const routeChat = (id) => {
+	const channel = chatChannelOf(id)
+	const { label, color } = chatInfo(channel)
+	const tag = { prefixContent: [[styled(`[${label}] `, color)]] }
+	return Object.fromEntries(api.getPlayerIds().map((other) => [other, channel === "all" || teamOf[other] === channel ? tag : false]))
+}
 const updateScreen = (id, now) => {
 	const profile = profileOf(id)
 	const active = playing() && !!teamOf[id]
 	safe(() => showSortieShop(id))
+	safe(() => showChatChannels(id))
 	if (inVehicle(id)) {
 		delete profile.shown.RightInfoText // 搭乗中は兵器側が使う。降りたら書き直す
 	} else {
@@ -2488,7 +2539,9 @@ const COMMANDS = {
 			api.openShop(id, false, SHOP_TITLE)
 		}
 	},
+	"!chat": (id, now, word) => switchChat(id, word),
 	"!warhelp": (id) => {
+		say(id, "!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます")
 		say(id, "Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank   降りるときは !eject")
@@ -2544,13 +2597,15 @@ onClose = () => {
 	removeNpcs()
 }
 
-onPlayerChat = (playerId, chatMessage) => {
+onPlayerChat = (playerId, chatMessage, channelName) => {
+	safe(() => noteChatChannel(playerId, channelName))
 	const [name, word = ""] = String(chatMessage).trim().split(/\s+/)
 	const command = has(COMMANDS, name.toLowerCase()) && COMMANDS[name.toLowerCase()]
 	if (command) {
 		safe(() => command(playerId, api.now(), word))
 		return false
 	}
+	return safe(() => routeChat(playerId), false) // 失敗したときは、相手に漏れないよう送信をやめる
 }
 
 const SHOP_ACTIONS = {

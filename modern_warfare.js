@@ -27,7 +27,7 @@ const CFG = {
 
 	// --- 試合 ---
 	minPlayers: 2,
-	lobbySec: 20,
+	lobbySec: 60, // ロビーで、人数がそろってから試合が始まるまでの秒数
 	matchSec: 12 * 60,
 	resultSec: 10,
 	emptyTeamSec: 20, // 片方のチームが全員抜けてから、この秒数で試合を終える

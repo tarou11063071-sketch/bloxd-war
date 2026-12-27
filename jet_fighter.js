@@ -1,11 +1,12 @@
 // ============================================================================
-// Bloxd.io World Code : 戦闘機・対地攻撃機・輸送機・主力戦車・固定砲台
+// Bloxd.io World Code : 戦闘機・対地攻撃機・輸送機・戦車（2種類）・固定砲台
 //
 // 使い方 : World Code（F8）の「一番下」に、このファイルをまるごと貼り付ける。
 //          既存の tick / onPlayerChat などがあっても上書きせず、先に既存側を
 //          呼んでからこちらの処理を行う。
 // 召喚   : !jet（!jet stealth）ステルス戦闘機   !jet attacker 対地攻撃機
-//          !jet transport（!transport）輸送機   !tank 主力戦車
+//          !jet transport（!transport）輸送機
+//          !tank 主力戦車   !tank light 軽戦車
 // 降りる : !eject または専用のスロット。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
@@ -109,7 +110,7 @@ const CFG = {
 	transport: { hp: 420, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
 
 	// --- 主力戦車（!tank） ---
-	maxTanks: 6, // 同時に存在できる戦車の数
+	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
 	tank: {
 		hp: 450,
 		maxSpeed: 10,
@@ -143,6 +144,26 @@ const CFG = {
 			{ name: "遠め", zoom: 18, lift: 4.5 },
 			{ name: "照準器", zoom: 0, lift: 0 }, // 自分の戦車は自分にだけ見えなくなる
 		],
+	},
+
+	// --- 軽戦車（!tank light）。1人乗り。速いが、装甲と主砲は主力戦車より弱い ---
+	lightTank: {
+		hp: 250,
+		maxSpeed: 15,
+		reverseSpeed: 7,
+		accel: 8,
+		brake: 22,
+		turnRate: 1.6,
+		turretRate: 3.4,
+		bulletDamageMult: 0.2,
+		cannonDamage: 65,
+		cannonRadius: 3.5,
+		cannonBreakRadius: 2,
+		cannonKnockback: 9,
+		cannonSpeed: 110,
+		cannonGravity: 9,
+		cannonRange: 150,
+		cannonCooldownMs: 1700,
 	},
 
 	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる） ---
@@ -221,6 +242,7 @@ const COMMANDER_TOOLS = [
 	TANK_EXIT_TOOL,
 	VIEW_TOOL,
 ]
+const LIGHT_TANK_TOOLS = [{ act: "cannon", item: "Siege Core", name: "75mm速射砲", desc: "主砲。威力は低めだが、装填が早い" }, ...TANK_TOOLS.slice(1)]
 // 固定砲台の操作。どれも 1:撃つ 2:離れる 3:視点切替
 const turretTools = (weapon) => [
 	weapon,
@@ -238,6 +260,11 @@ const airModes = (c) => [
 
 // 弾と爆発物。size が無いものはメッシュを使わず、光と煙だけで描く
 const BOMBLET = { blast: 0.7, damage: CFG.attacker.clusterDamage, radius: CFG.attacker.clusterRadius, knockback: 8, breakRadius: CFG.attacker.clusterBreakRadius }
+// 戦車の主砲の弾。c は、その戦車の設定
+const tankShell = (c) => ({
+	label: "主砲", lifeMs: 6000, blast: 1.5, damage: c.cannonDamage, radius: c.cannonRadius, knockback: c.cannonKnockback, breakRadius: c.cannonBreakRadius,
+	gravity: c.cannonGravity, cooldownMs: c.cannonCooldownMs, speed: c.cannonSpeed, range: c.cannonRange, glowing: true,
+})
 const WEAPONS = {
 	missile: {
 		label: "ミサイル", size: [0.22, 0.22, 2], color: [225, 228, 234], lifeMs: CFG.missileLifeMs, blast: 1.3,
@@ -258,11 +285,8 @@ const WEAPONS = {
 		label: "クラスター爆弾", size: [0.5, 0.5, 1.5], color: [96, 104, 92], lifeMs: 10000, gravity: CFG.bombGravity, ...BOMBLET, blast: 1,
 		load: CFG.attacker.clusterLoad, cooldownMs: CFG.attacker.clusterCooldownMs, scatter: BOMBLET,
 	},
-	shell: {
-		label: "主砲", lifeMs: 6000, blast: 1.5, damage: CFG.tank.cannonDamage, radius: CFG.tank.cannonRadius,
-		knockback: CFG.tank.cannonKnockback, breakRadius: CFG.tank.cannonBreakRadius, gravity: CFG.tank.cannonGravity, cooldownMs: CFG.tank.cannonCooldownMs, glowing: true,
-		speed: CFG.tank.cannonSpeed, range: CFG.tank.cannonRange,
-	},
+	shell: tankShell(CFG.tank),
+	lightShell: tankShell(CFG.lightTank),
 	fieldGun: { label: "対戦車砲", lifeMs: 5000, blast: 1.2, glowing: true, ...CFG.turret.at },
 }
 
@@ -295,36 +319,37 @@ const DEG = Math.PI / 180
 const GRAY_DARK = [104, 113, 124]
 const GRAY_LIGHT = [128, 137, 148]
 const SEAT = [0, 0.36, 1.2] // 座席。ここに操縦者の首が来る
-// 双発ステルス機（YF-23 と同じ菱形翼 + V字尾翼の構成）。少ないメッシュで形を出す工夫:
-//   胴体   角を上に向けた2本の角材をハの字に開き、細い首と左右のエンジンを作る
-//   操縦席 太い角材1本に腰から下を沈め、背もたれと、透ける風防を重ねる
-//   主翼   正方形の薄い板1枚を45度回し、左右の後退翼と、ノズルの間の尾部まで兼ねる
-//   尾翼   斜めに寝かせた2枚で、水平尾翼と垂直尾翼を兼ねる
+// 双発ステルス機。少ないメッシュで形を出す工夫:
+//   胴体   幅の広い箱に吸気口とエンジンを収め、前は角を上に向けた角材2本で、機首へ向かって細くする
+//   主翼   正方形の薄い板1枚を45度回し、左右の後退翼を兼ねる。水平尾翼も、小さい板1枚で同じように作る
+//   尾翼   外へ26度開き、後ろへ傾けた2枚
 const STEALTH_PARTS = [
-	{ key: "bodyR", size: [0.42, 0.42, 6.9], pos: [0.35, 0, -0.25], rot: [1.5 * DEG, -6.2 * DEG, 45 * DEG], color: GRAY_DARK },
-	{ key: "bodyL", size: [0.42, 0.42, 6.9], pos: [-0.35, 0, -0.25], rot: [1.5 * DEG, 6.2 * DEG, 45 * DEG], color: GRAY_DARK },
-	{ key: "cockpit", size: [0.64, 0.64, 2.9], pos: [0, -0.08, 1.4], rot: [3 * DEG, 0, 45 * DEG], color: GRAY_DARK },
-	{ key: "nose", size: [0.36, 0.36, 2.3], pos: [0, -0.14, 3.5], rot: [4 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "body", size: [1.56, 0.66, 4.7], pos: [0, -0.04, -1.25], color: GRAY_DARK },
+	{ key: "forebody", size: [0.66, 0.66, 3.5], pos: [0, 0, 1.55], rot: [2.5 * DEG, 0, 45 * DEG], color: GRAY_DARK },
+	{ key: "nose", size: [0.4, 0.4, 1.5], pos: [0, -0.12, 3.85], rot: [4 * DEG, 0, 45 * DEG], color: GRAY_LIGHT },
 	{ key: "seat", size: [0.56, 0.7, 0.13], pos: [0, 0.2, 0.92], rot: [-8 * DEG, 0, 0], color: [66, 62, 58] },
-	{ key: "canopy", size: [0.86, 0.86, 2], pos: [0, 0.2, 1.45], rot: [7 * DEG, 0, 45 * DEG], color: [120, 190, 220], opacity: 0.4, flyingOpacity: 0.9 },
-	{ key: "wing", size: [4.2, 0.14, 4.2], pos: [0, 0.12, -1.2], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
-	{ key: "finR", size: [0.09, 1.75, 1.75], pos: [1.5, 0.75, -2.7], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
-	{ key: "finL", size: [0.09, 1.75, 1.75], pos: [-1.5, 0.75, -2.7], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
-	{ key: "nozzle", size: [1.5, 0.3, 0.4], pos: [0, 0, -3.5], color: [32, 33, 38] },
+	{ key: "canopy", size: [0.8, 0.8, 1.9], pos: [0, 0.24, 1.5], rot: [7 * DEG, 0, 45 * DEG], color: [150, 176, 168], opacity: 0.4, flyingOpacity: 0.9 },
+	{ key: "wing", size: [4.1, 0.13, 4.1], pos: [0, 0.08, -1.1], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
+	{ key: "tail", size: [2.5, 0.1, 2.5], pos: [0, 0, -2.95], rot: [0, 45 * DEG, 0], color: GRAY_DARK },
+	{ key: "finR", size: [0.1, 1.35, 1.5], pos: [1.02, 0.78, -2.55], rot: [0, 0, -26 * DEG], spin: [-24 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "finL", size: [0.1, 1.35, 1.5], pos: [-1.02, 0.78, -2.55], rot: [0, 0, 26 * DEG], spin: [-24 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "nozzle", size: [1.3, 0.38, 0.7], pos: [0, 0, -3.8], color: [32, 33, 38] },
 ]
-// 対地攻撃機。太い直線翼と、胴体の後ろの上に載せた2つのエンジン。機首と胴体は1本で済ませる
+// 対地攻撃機。太い直線翼と、胴体の後ろの上に載せた2つのエンジン。機首の下からガトリング砲の砲身が出る
 const CAMO_GREEN = [84, 97, 86]
 const CAMO_GRAY = [104, 113, 106]
 const ENGINE_DARK = [50, 54, 54]
 const ATTACKER_PARTS = [
-	{ key: "fuselage", size: [0.74, 0.74, 8.2], pos: [0, 0, 0.1], rot: [1 * DEG, 0, 45 * DEG], color: CAMO_GREEN },
+	{ key: "fuselage", size: [0.8, 0.8, 6.6], pos: [0, 0, -0.7], rot: [0, 0, 45 * DEG], color: CAMO_GREEN },
+	{ key: "nose", size: [0.62, 0.62, 2], pos: [0, -0.06, 3.3], rot: [4 * DEG, 0, 45 * DEG], color: CAMO_GRAY },
+	{ key: "gun", size: [0.24, 0.24, 1.5], pos: [0, -0.36, 3.95], rot: [0, 0, 45 * DEG], color: [36, 38, 40] },
 	{ key: "canopy", size: [0.74, 0.74, 1.7], pos: [0, 0.3, 2.2], rot: [7 * DEG, 0, 45 * DEG], color: [120, 190, 220], opacity: 0.4, flyingOpacity: 0.9 },
-	{ key: "wing", size: [9.4, 0.22, 1.65], pos: [0, -0.22, 0.3], color: CAMO_GRAY },
-	{ key: "engineR", size: [0.86, 0.86, 2.1], pos: [0.92, 0.72, -1.75], color: ENGINE_DARK },
-	{ key: "engineL", size: [0.86, 0.86, 2.1], pos: [-0.92, 0.72, -1.75], color: ENGINE_DARK },
+	{ key: "wing", size: [9.4, 0.2, 1.65], pos: [0, -0.22, 0.3], color: CAMO_GRAY },
+	{ key: "engineR", size: [0.8, 0.8, 2.2], pos: [0.98, 0.72, -1.75], rot: [3 * DEG, 0, 0], color: ENGINE_DARK },
+	{ key: "engineL", size: [0.8, 0.8, 2.2], pos: [-0.98, 0.72, -1.75], rot: [3 * DEG, 0, 0], color: ENGINE_DARK },
 	{ key: "tail", size: [3.9, 0.14, 1.1], pos: [0, 0.08, -3.5], color: CAMO_GRAY },
-	{ key: "finR", size: [0.14, 1.45, 1.2], pos: [1.9, 0.55, -3.55], color: CAMO_GREEN },
-	{ key: "finL", size: [0.14, 1.45, 1.2], pos: [-1.9, 0.55, -3.55], color: CAMO_GREEN },
+	{ key: "finR", size: [0.14, 1.5, 1.15], pos: [1.9, 0.5, -3.55], spin: [-8 * DEG, 0, 0], rot: [0, 0, 0], color: CAMO_GREEN },
+	{ key: "finL", size: [0.14, 1.5, 1.15], pos: [-1.9, 0.5, -3.55], spin: [-8 * DEG, 0, 0], rot: [0, 0, 0], color: CAMO_GREEN },
 ]
 // 輸送機。太い胴体に、少し傾けた長い角材を1本通し、前に出た所を機首、後ろに出た所を尾部にする
 const TRANSPORT_PARTS = [
@@ -335,20 +360,22 @@ const TRANSPORT_PARTS = [
 	{ key: "fin", size: [0.3, 3.3, 1.9], pos: [0, 2.3, -7], rot: [-14 * DEG, 0, 0], color: [120, 128, 132] },
 	{ key: "tail", size: [5.8, 0.18, 1.4], pos: [0, 1.15, -7.3], color: [92, 100, 106] },
 ]
-// 戦車。左右の履帯は1枚の黒い箱で作り、前後に細い車体を重ねて2本に見せる。座標の原点は履帯の底の中央
+// 主力戦車。左右の履帯の上半分を側面の装甲で覆い、砲塔は45度回した箱でくさび形の前面にする。座標の原点は履帯の底の中央
 // mount は、その部品が乗っている台。砲塔・主砲・機銃は、それぞれ別に向きが変わる
 const OLIVE = [96, 102, 66]
 const OLIVE_DARK = [76, 82, 56]
 const STEEL = [62, 65, 60]
 const TRACK_BLACK = [36, 36, 38]
 const TANK_PARTS = [
-	{ key: "tracks", size: [3.5, 0.92, 6.2], pos: [0, 0.48, 0], color: TRACK_BLACK },
-	{ key: "skirt", size: [3.62, 0.5, 5], pos: [0, 1.12, -0.65], color: OLIVE },
-	{ key: "glacis", size: [2.5, 0.42, 2.3], pos: [0, 0.86, 2.55], rot: [21 * DEG, 0, 0], color: OLIVE_DARK },
-	{ key: "engine", size: [2.5, 0.95, 1.9], pos: [0, 1, -2.35], color: STEEL },
-	{ key: "turret", mount: "turret", size: [2.35, 0.74, 2.9], pos: [0, 0.38, -0.25], color: OLIVE },
-	{ key: "barrel", mount: "gun", size: [0.24, 0.24, 4.9], pos: [0, 0, 3.2], rot: [0, 0, 45 * DEG], color: OLIVE_DARK },
-	{ key: "cupola", mount: "turret", size: [0.9, 0.28, 0.9], pos: [-0.6, 0.86, -0.5], rot: [0, 45 * DEG, 0], color: STEEL },
+	{ key: "trackR", size: [0.78, 1, 6], pos: [1.42, 0.52, 0], color: TRACK_BLACK },
+	{ key: "trackL", size: [0.78, 1, 6], pos: [-1.42, 0.52, 0], color: TRACK_BLACK },
+	{ key: "hull", size: [2.1, 0.82, 4.9], pos: [0, 0.76, -0.65], color: OLIVE_DARK },
+	{ key: "deck", size: [3.74, 0.66, 5], pos: [0, 1.09, -0.6], color: OLIVE },
+	{ key: "glacis", size: [2.5, 0.42, 1.95], pos: [0, 0.98, 2.35], rot: [23 * DEG, 0, 0], color: OLIVE },
+	{ key: "turret", mount: "turret", size: [2.5, 0.7, 2.9], pos: [0, 0.4, -0.65], color: OLIVE },
+	{ key: "wedge", mount: "turret", size: [1.76, 0.68, 1.76], pos: [0, 0.38, 0.8], rot: [0, 45 * DEG, 0], color: OLIVE },
+	{ key: "barrel", mount: "gun", size: [0.22, 0.22, 4.7], pos: [0, 0, 3.4], rot: [0, 0, 45 * DEG], color: OLIVE_DARK },
+	{ key: "sleeve", mount: "gun", size: [0.36, 0.36, 1], pos: [0, 0, 3.4], rot: [0, 0, 45 * DEG], color: STEEL },
 	{ key: "mg", mount: "mg", size: [0.15, 0.17, 1.8], pos: [0, 0, 0.95], color: TRACK_BLACK },
 ]
 // 台の位置。turret は車体から見た砲塔の回転の中心、gun と mg は砲塔から見た主砲と重機関銃の付け根
@@ -368,13 +395,29 @@ const MG_PARTS = [
 	{ key: "shield", mount: "turret", size: [1.1, 1.3, 0.12], pos: [0, 0.65, 1.1], color: OLIVE },
 	{ key: "gun", mount: "gun", size: [0.2, 0.24, 2], pos: [0, 0, 0.7], color: TRACK_BLACK },
 ]
-const TANK_LENGTH = 5.9 // 前後の接地点の間隔
-const TANK_WIDTH = 3.3
-// 地面と壁を調べる点 [右, 前]。1ブロックの柱も見落とさない間隔で、外周に並べる
-const TRACK_POINTS = [
-	...[-1, 1].flatMap((end) => [-1, -0.5, 0, 0.5, 1].map((side) => [(side * TANK_WIDTH) / 2, (end * TANK_LENGTH) / 2])),
-	...[-1, 1].flatMap((side) => [-1.5, 0, 1.5].map((z) => [(side * TANK_WIDTH) / 2, z])),
+// 軽戦車。主力戦車よりひと回り小さい、砂色の車体
+const SAND_TAN = [150, 132, 92]
+const SAND_DARK = [122, 106, 74]
+const LIGHT_TANK_PARTS = [
+	{ key: "trackR", size: [0.58, 0.84, 4.8], pos: [1.16, 0.44, 0], color: TRACK_BLACK },
+	{ key: "trackL", size: [0.58, 0.84, 4.8], pos: [-1.16, 0.44, 0], color: TRACK_BLACK },
+	{ key: "hull", size: [1.76, 0.8, 3.8], pos: [0, 0.68, -0.5], color: SAND_DARK },
+	{ key: "deck", size: [2.98, 0.52, 3.9], pos: [0, 0.94, -0.55], color: SAND_TAN },
+	{ key: "glacis", size: [2, 0.34, 1.8], pos: [0, 0.82, 1.85], rot: [24 * DEG, 0, 0], color: SAND_TAN },
+	{ key: "turret", mount: "turret", size: [1.3, 0.64, 1.3], pos: [0, 0.34, 0.25], rot: [0, 45 * DEG, 0], color: SAND_TAN },
+	{ key: "bustle", mount: "turret", size: [1.7, 0.56, 1.6], pos: [0, 0.34, -0.55], color: SAND_DARK },
+	{ key: "barrel", mount: "gun", size: [0.17, 0.17, 3.2], pos: [0, 0, 2.3], rot: [0, 0, 45 * DEG], color: SAND_DARK },
+	{ key: "brake", mount: "gun", size: [0.3, 0.24, 0.42], pos: [0, 0, 3.75], color: STEEL },
 ]
+const LIGHT_TANK_MOUNTS = { turret: [0, 1.18, -0.2], gun: [0, 0.36, 0] }
+// 地面と壁を調べる点 [右, 前]。1ブロックの柱も見落とさない間隔で、外周に並べる。length は前後の接地点の間隔
+const createTrack = (length, width) => ({
+	length, width,
+	points: [
+		...[-1, 1].flatMap((end) => [-1, -0.5, 0, 0.5, 1].map((side) => [(side * width) / 2, (end * length) / 2])),
+		...[-1, 1].flatMap((side) => [-0.255, 0, 0.255].map((part) => [(side * width) / 2, part * length])),
+	],
+})
 
 // --- 機種 ---
 //   group      出撃枠の種類。戦闘機と対地攻撃機は同じ枠を使う
@@ -382,8 +425,10 @@ const TRACK_POINTS = [
 //   parkedY    駐機中の、地面から中心までの高さ     core  爆発や煙の中心
 //   hit        当たり判定の箱 { at 中心, half 半分の長さ }     exits  地上で降りる場所の候補
 //   flare      ダメージを軽減する装備     waitForCrew  乗っても、操縦士が加速するまで離陸しない
-//   ground     地上の兵器     fixed  動かない砲台     mountAt  砲塔や砲身が回る中心     cannon  単発の砲
+//   ground     地上の兵器     track  接地点     drive  走りの設定     crushes  土のうや木を踏みつぶす
+//   fixed  動かない砲台     mountAt  砲塔や砲身が回る中心     cannon  単発の砲
 const AIR_FLARE = { label: "フレア", durationMs: CFG.flareDurationMs, cooldownMs: CFG.flareCooldownMs, mult: CFG.flareDamageMult }
+const TANK_SMOKE = { label: "スモーク", durationMs: CFG.tank.smokeMs, cooldownMs: CFG.tank.smokeCooldownMs, mult: CFG.tank.smokeDamageMult }
 // 固定砲台に共通の形。fixed は動かず、だれも乗っていなくても消えない
 const turretType = (info, crew) => ({
 	noun: info.name, group: "turret", ground: true, fixed: true, scale: 1, bulletMult: CFG.turret.bulletDamageMult,
@@ -437,9 +482,10 @@ const TYPES = {
 	},
 	tank: {
 		name: "主力戦車", noun: "戦車", command: "!tank", group: "tank", ground: true, scale: 1, hp: CFG.tank.hp, bulletMult: CFG.tank.bulletDamageMult,
+		drive: CFG.tank, track: createTrack(5.9, 3.3), crushes: true,
 		parts: TANK_PARTS, mountAt: TANK_MOUNTS, parkedY: 0, core: [0, 1.1, 0], cannon: { shell: WEAPONS.shell, muzzle: [0, 0, 5.7] },
 		hit: [{ at: [0, 0.8, 0.1], half: [1.85, 0.85, 3.4] }, { at: [0, 1.95, -0.3], half: [1.35, 0.75, 1.7] }],
-		flare: { label: "スモーク", durationMs: CFG.tank.smokeMs, cooldownMs: CFG.tank.smokeCooldownMs, mult: CFG.tank.smokeDamageMult },
+		flare: TANK_SMOKE,
 		exits: [[2.7, 0, 0], [-2.7, 0, 0], [0, 0, -4.2], [0, 0, 4.4], [2.7, 0, 2.5], [-2.7, 0, 2.5]],
 		crew: [
 			{
@@ -453,6 +499,19 @@ const TYPES = {
 				guide: ["戦車の車長席に乗りました。見ている方向へ重機関銃を撃てます", "右クリックで 1:重機関銃 2:降車。3キーで視点切替"],
 			},
 		],
+	},
+	lightTank: {
+		name: "軽戦車", noun: "軽戦車", command: "!tank light", group: "tank", ground: true, scale: 1, hp: CFG.lightTank.hp, bulletMult: CFG.lightTank.bulletDamageMult,
+		drive: CFG.lightTank, track: createTrack(4.7, 2.7), crushes: true,
+		parts: LIGHT_TANK_PARTS, mountAt: LIGHT_TANK_MOUNTS, parkedY: 0, core: [0, 1, 0], cannon: { shell: WEAPONS.lightShell, muzzle: [0, 0, 4] },
+		hit: [{ at: [0, 0.7, 0.1], half: [1.55, 0.75, 2.7] }, { at: [0, 1.7, -0.4], half: [1, 0.65, 1.3] }],
+		flare: TANK_SMOKE,
+		exits: [[2.4, 0, 0], [-2.4, 0, 0], [0, 0, -3.6], [0, 0, 3.8], [2.4, 0, 2], [-2.4, 0, 2]],
+		crew: [{
+			role: "操縦手兼砲手", seat: [0.2, 0.92, 0], mount: "turret", tools: LIGHT_TANK_TOOLS, views: CFG.tank.views, viewSet: "tank", firstSlot: 0,
+			gun: GUNS.coax, muzzles: [[0.24, 0.08, 1.3]], gunMount: "gun",
+			guide: ["軽戦車に乗りました。W と S で前進・後退、A と D で旋回、しゃがみでブレーキ、ジャンプキーで見ている方向へ自動前進", "右クリックで 1:速射砲 2:同軸機銃 3:スモーク 4:降車。5キーで視点切替"],
+		}],
 	},
 	aa: turretType({
 		name: "対空砲", hp: CFG.turret.aa.hp, parts: AA_PARTS, mountAt: { turret: [0, 0, 0], gun: [0, 1.3, 0.3] },
@@ -1103,8 +1162,9 @@ const summon = (pid, typeId, now, pad) => {
 		say(pid, "少し待ってから召喚してください", "#ffcf6b")
 		return
 	}
-	const count = [...jets].filter((jet) => !!jet.type.ground === !!type.ground && !jet.type.fixed).length
-	if (count >= (type.ground ? CFG.maxTanks : CFG.maxJets)) {
+	const limitOf = ({ ground }) => (ground ? "maxTanks" : "maxJets")
+	const count = [...jets].filter((jet) => !jet.type.fixed && limitOf(jet.type) === limitOf(type)).length
+	if (count >= CFG[limitOf(type)]) {
 		say(pid, `ワールド内の${noun}が上限に達しています`, "#ff8f8f")
 		return
 	}
@@ -1124,9 +1184,9 @@ const summon = (pid, typeId, now, pad) => {
 		const angle = yaw + (turn * Math.PI) / 2
 		return add(pos, [Math.sin(angle), 0, Math.cos(angle)], type.reach + 1.54)
 	})
-	const stand = type.ground ? findTankSpot(spots, yaw) : { spot: spots[0], y: findGroundY(spots[0][0], spots[0][1], spots[0][2]) }
+	const stand = type.ground ? findTankSpot(type, spots, yaw) : { spot: spots[0], y: findGroundY(spots[0][0], spots[0][1], spots[0][2]) }
 	if (!stand) {
-		say(pid, pad ? "出撃する場所がふさがっています。前の戦車がどくまで待ってください" : "ここには戦車を出せる広さがありません。平らな開けた場所で使ってください", "#ffcf6b")
+		say(pid, pad ? "出撃する場所がふさがっています。前の車両がどくまで待ってください" : `ここには${noun}を出せる広さがありません。平らな開けた場所で使ってください`, "#ffcf6b")
 		return
 	}
 	const center = [stand.spot[0], stand.y + type.parkedY * type.scale, stand.spot[2]]
@@ -1219,6 +1279,7 @@ const boardJet = (pid, jet, now) => {
 		backup.opts[key] = true
 	}
 	saveBackup(pid, backup)
+	safe(() => api.exitPlayerVehicle(pid)) // Bloxd.io の車に乗ったまま、こちらの席には座れない
 
 	const m = {
 		pid, jet, index, crew, backup,
@@ -1530,7 +1591,7 @@ const leaveTank = (m, now) => {
 	releaseRider(m, "side", now)
 	if (m.index === 0) {
 		parkTank(jet, now)
-		crewOf(jet).forEach((other) => say(other.pid, "操縦手が降りました。操縦するには、一度降りてから乗り直してください", "#ffcf6b"))
+		crewOf(jet).forEach((other) => say(other.pid, `${jet.type.crew[0].role}が降りました。操縦するには、一度降りてから乗り直してください`, "#ffcf6b"))
 	}
 	refreshInteraction(jet)
 	say(pid, `${jet.type.noun}から${jet.type.fixed ? "離れました" : "降りました"}`)
@@ -1595,7 +1656,7 @@ const destroyJet = (jet, attackerId, now) => {
 		}
 	}
 	if (crew.length > 0 && attackerId && !crew.some((m) => m.pid === attackerId)) {
-		say(attackerId, type.fixed ? `敵の${type.noun}を破壊しました` : type.ground ? "敵戦車を撃破しました" : "敵機を撃墜しました", "#ffd27a")
+		say(attackerId, type.fixed ? `敵の${type.noun}を破壊しました` : type.ground ? `敵の${type.noun}を撃破しました` : "敵機を撃墜しました", "#ffd27a")
 		askWar("onWarVehicleDestroyed", attackerId, type.group)
 	} else if (type.fixed && attackerId) {
 		say(attackerId, `無人の${type.noun}を破壊しました`, "#ffd27a")
@@ -2012,7 +2073,7 @@ const tickBursts = (now) => {
 const explode = (point, blockCenter, shot, weapon, now) => {
 	const { damage, radius, knockback, blast, breakBlocks, breakRadius, tankMult } = weapon
 	explosionEffect(point, blast)
-	let hits = 0
+	let hits = askWar("blastWarCars", point, radius, damage, shot.owner) || 0
 	const open = sub(point, sub(blockCenter, point)) // 当たった面から少し手前。ここから見通せない人は、物陰にいるとみなす
 	for (const t of getTargets().slice()) {
 		if (t.id === shot.owner) {
@@ -2356,6 +2417,27 @@ const dropLostRiders = (jet, now) => {
 	}
 }
 
+// 戦場の端に見えない壁があるように、外へ向かう速さだけを消す。機体は壊れず、壁に沿って滑る。
+// 壁の位置は戦場のコードが決める（単体で使うときは、どこまでも飛べる）
+const keepInWar = (jet, seen, want, now) => {
+	const walls = askWar("getWarAirWalls", jet.pilot)
+	if (!walls) {
+		return
+	}
+	const at = add(seen, jet.ahead, 1)
+	let held = false
+	for (const axis of [0, 2]) {
+		// 壁に近づくほど遅くし、外へ出ていたら中へ押し戻す
+		const v = clamp(want[axis], Math.min((walls.min[axis] - at[axis]) * 2, 12), Math.max((walls.max[axis] - at[axis]) * 2, -12))
+		held = held || Math.abs(v - want[axis]) > 3
+		want[axis] = v
+	}
+	if (held && now >= (jet.wallNoticeAt || 0)) {
+		jet.wallNoticeAt = now + 1500
+		safe(() => api.sendFlyingMiddleMessage(jet.pilot, [{ str: "ここから先は戦場の外です。向きを変えてください", style: { color: "#ff8f8f" } }], 100, 1200))
+	}
+}
+
 const tickFlight = (jet, now, dt) => {
 	const pid = jet.pilot
 	if (!pid || !api.playerIsInGame(pid) || !api.isAlive(pid)) {
@@ -2394,6 +2476,9 @@ const tickFlight = (jet, now, dt) => {
 	}
 	if (seen[1] > CFG.maxAltitude) {
 		want[1] = Math.min(want[1], 0)
+	}
+	if (now >= jet.liftOffAt) {
+		keepInWar(jet, seen, want, now)
 	}
 	api.setVelocity(pid, want[0], want[1], want[2])
 
@@ -2561,15 +2646,15 @@ const trackPoint = ([side, front], x, z, yaw) => {
 	return [x + c * side + s * front, z - s * side + c * front]
 }
 // その位置に置いたときの、各点の足場。進めなければ null
-const probeTracks = (x, z, yaw, tops, from) => {
+const probeTracks = (points, x, z, yaw, tops, from) => {
 	const out = []
-	for (let i = 0; i < TRACK_POINTS.length; i++) {
-		const tall = Math.abs(TRACK_POINTS[i][1]) < 2 // 乗員の頭が通る所は、上まで空いているか見る
-		const [px, pz] = trackPoint(TRACK_POINTS[i], x, z, yaw)
+	for (let i = 0; i < points.length; i++) {
+		const tall = Math.abs(points[i][1]) < 2 // 乗員の頭が通る所は、上まで空いているか見る
+		const [px, pz] = trackPoint(points[i], x, z, yaw)
 		let top = footing(px, pz, tops[i], tall)
 		if (top === null && from) {
 			// もともと埋まっている点は無視して、壁際から動けなくなるのを防ぐ
-			const [ox, oz] = trackPoint(TRACK_POINTS[i], from.x, from.z, from.yaw)
+			const [ox, oz] = trackPoint(points[i], from.x, from.z, from.yaw)
 			top = footing(ox, oz, tops[i], tall) === null ? tops[i] : null
 		}
 		if (top === null) {
@@ -2580,12 +2665,12 @@ const probeTracks = (x, z, yaw, tops, from) => {
 	return out
 }
 // 行く手をふさぐ土のうや木箱を踏みつぶす。何をつぶせるかは戦場のコードが決める（単体で使うときは、つぶさない）
-const crushObstacles = (x, z, yaw, tops) => {
-	if (typeof globalThis.crushWarBlock !== "function") {
+const crushObstacles = (jet, x, z, yaw, tops) => {
+	if (!jet.type.crushes || typeof globalThis.crushWarBlock !== "function") {
 		return false
 	}
 	let crushed = false
-	TRACK_POINTS.forEach((point, i) => {
+	jet.type.track.points.forEach((point, i) => {
 		const [bx, bz] = trackPoint(point, x, z, yaw).map(Math.floor)
 		for (let y = tops[i] + 1; y <= tops[i] + 3; y++) {
 			if (solidAt(bx, y, bz) && globalThis.crushWarBlock(bx, y, bz)) {
@@ -2595,13 +2680,14 @@ const crushObstacles = (x, z, yaw, tops) => {
 	})
 	return crushed
 }
-const findTankSpot = (spots, yaw) => {
+const findTankSpot = (type, spots, yaw) => {
+	const { points } = type.track
 	for (const spot of spots) {
 		if ([...jets].some((jet) => jet.type.ground && len(sub(jet.center, spot)) < 6.5)) {
 			continue
 		}
 		const y = Math.round(findGroundY(spot[0], spot[1], spot[2]))
-		const tops = probeTracks(spot[0], spot[2], yaw, TRACK_POINTS.map(() => y), null)
+		const tops = probeTracks(points, spot[0], spot[2], yaw, points.map(() => y), null)
 		if (tops && tops.every((top) => Math.abs(top - y) <= 1)) {
 			return { spot, y, tops }
 		}
@@ -2611,16 +2697,17 @@ const findTankSpot = (spots, yaw) => {
 const average = (list) => list.reduce((sum, v) => sum + v, 0) / list.length
 // 足場から、車体の高さと傾きを決める。段差は少しずつ乗り越え、足場が無ければ重力で落ちる
 const settleTank = (jet, dt) => {
+	const { points, length, width } = jet.type.track
 	const highest = Math.max(...jet.tops)
 	const heights = jet.tops.map((top) => Math.max(top, highest - 2))
-	const mean = (test) => average(heights.filter((_, i) => test(TRACK_POINTS[i])))
+	const mean = (test) => average(heights.filter((_, i) => test(points[i])))
 	const front = mean((point) => point[1] > 2)
 	const rear = mean((point) => point[1] < -2)
 	const right = mean((point) => point[0] > 1)
 	const left = mean((point) => point[0] < -1)
 	const y = (front + rear) / 2
-	const pitch = -Math.atan2(front - rear, TANK_LENGTH)
-	const roll = Math.atan2(right - left, TANK_WIDTH)
+	const pitch = -Math.atan2(front - rear, length)
+	const roll = Math.atan2(right - left, width)
 	const drop = jet.center[1] - y
 	if (drop > 0.8) {
 		jet.fall = Math.min(jet.fall + 22 * dt, 30)
@@ -2682,10 +2769,10 @@ const aimTurrets = (jet, turned, dt) => {
 	if (driver) {
 		const { yaw, pitch } = lookFrom(jet, driver)
 		// 車体が回った分を先に打ち消し、旋回中も砲塔が狙いを保つようにする
-		jet.turretYaw = nearAngle(slew(jet.turretYaw - turned, yaw, CFG.tank.turretRate * dt), 0)
+		jet.turretYaw = nearAngle(slew(jet.turretYaw - turned, yaw, jet.type.drive.turretRate * dt), 0)
 		jet.gunPitch += clamp(clamp(pitch, -0.16, 0.42) - jet.gunPitch, -1.2 * dt, 1.2 * dt)
 	}
-	if (commander) {
+	if (commander && jet.type.mountAt.mg) {
 		const { yaw, pitch } = lookFrom(jet, commander)
 		jet.mgYaw = nearAngle(slew(jet.mgYaw - turned, yaw, 8 * dt), 0)
 		jet.mgPitch += (clamp(pitch, -0.4, 1.35) - jet.mgPitch) * 0.6
@@ -2694,6 +2781,9 @@ const aimTurrets = (jet, turned, dt) => {
 	updateMounts(jet)
 }
 const updateMounts = (jet) => {
+	if (!jet.type.mountAt) {
+		return
+	}
 	const { turret, gun, mg } = jet.type.mountAt
 	const turretMat = matMul(jet.mat, eulerToMat(0, jet.turretYaw, 0))
 	const turretAt = matVec(jet.mat, turret)
@@ -2707,7 +2797,7 @@ const updateMounts = (jet) => {
 }
 
 const tickTank = (jet, now, dt) => {
-	const c = CFG.tank
+	const c = jet.type.drive
 	dropLostRiders(jet, now)
 	const crew = crewOf(jet)
 	if (!jet.pilot && jet.state === "active") {
@@ -2732,7 +2822,7 @@ const tickTank = (jet, now, dt) => {
 	const tryPlace = (yaw, dist, side = 0) => {
 		const x = from.x + Math.sin(yaw) * dist + Math.cos(yaw) * side
 		const z = from.z + Math.cos(yaw) * dist - Math.sin(yaw) * side
-		const tops = dist !== 0 && tooCloseToTank(jet, x, z) ? null : probeTracks(x, z, yaw, jet.tops, from)
+		const tops = dist !== 0 && tooCloseToTank(jet, x, z) ? null : probeTracks(jet.type.track.points, x, z, yaw, jet.tops, from)
 		if (!tops) {
 			return false
 		}
@@ -2746,7 +2836,7 @@ const tickTank = (jet, now, dt) => {
 		// 角が当たって進めないときは、少し横や後ろへ押し出されながら曲がる。それも無理なら、進むだけ、曲がるだけの順に試す
 		const push = 0.14
 		const ahead = jet.yaw + spin
-		if (moving && crushObstacles(from.x + Math.sin(ahead) * dist, from.z + Math.cos(ahead) * dist, ahead, jet.tops)) {
+		if (moving && crushObstacles(jet, from.x + Math.sin(ahead) * dist, from.z + Math.cos(ahead) * dist, ahead, jet.tops)) {
 			sound("carCrash", 0.35, 1.3, jet.center, 40)
 		}
 		const slid = moving && (
@@ -2784,13 +2874,14 @@ const tickTank = (jet, now, dt) => {
 }
 
 const tankEffects = (jet, now) => {
-	const pace = Math.abs(jet.speed) / CFG.tank.maxSpeed
+	const pace = Math.abs(jet.speed) / jet.type.drive.maxSpeed
+	const { length, width } = jet.type.track
 	if (jet.audio !== null && tickCount % 6 === 0) {
 		api.updateAudioEntity(jet.audio, { volume: 0.35 + pace * 0.35, rate: 0.55 + pace * 0.45 })
 	}
 	if (pace > 0.15 && tickCount % 3 === 0) {
-		const end = jet.speed > 0 ? -3 : 3
-		for (const side of [-1.4, 1.4]) {
+		const end = (jet.speed > 0 ? -length : length) / 2
+		for (const side of [-width * 0.42, width * 0.42]) {
 			const [lo, hi] = box(pointOn(jet, [side, 0.15, end]), 0.25)
 			particles({
 				texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-0.4, 0.3, -0.4], dir2: [0.4, 1, 0.4], life: [0.5, 1.1],
@@ -2800,7 +2891,7 @@ const tankEffects = (jet, now) => {
 	}
 	if (jet.pilot && tickCount % 8 === 0) {
 		particles({
-			texture: "pixel_puff_6", pos1: pointOn(jet, [0.8, 1.5, -3.2]), dir1: [-0.2, 0.6, -0.2], dir2: [0.2, 1.2, 0.2], life: [0.5, 1],
+			texture: "pixel_puff_6", pos1: pointOn(jet, [0.8, 1.2, -length / 2 - 0.3]), dir1: [-0.2, 0.6, -0.2], dir2: [0.2, 1.2, 0.2], life: [0.5, 1],
 			power: [0.4, 1], size: [0.3, 0.6], count: 2, colors: DARK_SMOKE_COLORS,
 		})
 	}
@@ -2808,7 +2899,7 @@ const tankEffects = (jet, now) => {
 		smokeRing(jet, 9)
 	}
 	if (jet.hp < jet.type.hp * 0.35 && tickCount % 4 === 0) {
-		darkSmoke(pointOn(jet, [0, 1.6, -2.3]), 0.3, 3)
+		darkSmoke(pointOn(jet, [0, 1.6, -length * 0.4]), 0.3, 3)
 	}
 }
 
@@ -2911,12 +3002,12 @@ const airRows = (m, now) => {
 }
 const tankRows = (m, now) => {
 	const { jet, index } = m
-	const rows = [[`速度  ${Math.abs(jet.speed).toFixed(0)} / ${CFG.tank.maxSpeed}${jet.braking ? "  ブレーキ" : m.auto ? "  自動前進" : ""}`, "#ffffff"], crewRow(jet, "乗員")]
-	if (index === 0) {
-		rows.push(readyRow("主砲", jet.cannonReadyAt, now))
-	} else {
-		rows.push([jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
-	}
+	const { drive, cannon } = jet.type
+	const state = jet.braking ? "  ブレーキ" : jet.crew[0] && jet.crew[0].auto ? "  自動前進" : ""
+	const rows = [[`速度  ${Math.abs(jet.speed).toFixed(0)} / ${drive.maxSpeed}${state}`, "#ffffff"], crewRow(jet, "乗員")]
+	rows.push(index === 0
+		? readyRow(cannon.shell.label, jet.cannonReadyAt, now)
+		: [jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
 	rows.push(flareRow(jet, now))
 	return rows
 }
@@ -3047,12 +3138,18 @@ const COMMANDS = {
 		summon(pid, typeId, now)
 	},
 	"!transport": (pid, now) => summon(pid, "transport", now),
-	"!tank": (pid, now) => summon(pid, "tank", now),
+	"!tank": (pid, now, word) => {
+		if (word && word !== "light") {
+			say(pid, "!tank 主力戦車   !tank light 軽戦車", "#ffcf6b")
+			return
+		}
+		summon(pid, word ? "lightTank" : "tank", now)
+	},
 	"!eject": (pid, now) => {
 		if (riders.has(pid)) {
 			leaveJet(pid, now)
-		} else {
-			say(pid, "戦闘機・戦車・砲台に乗っていません", "#ffcf6b")
+		} else if (!askWar("leaveWarCar", pid)) {
+			say(pid, "乗り物や砲台に乗っていません", "#ffcf6b")
 		}
 	},
 }
@@ -3235,7 +3332,7 @@ onPlayerChat = mark((playerId, message, channelName) => {
 	const name = words[0]
 	const word = words[1] || ""
 	const extra = words[2]
-	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet")) {
+	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet" || name === "!tank")) {
 		safe(() => COMMANDS[name](playerId, api.now(), word))
 		return false
 	}

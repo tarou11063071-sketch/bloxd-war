@@ -56,7 +56,7 @@ const CFG = {
 	parachuteMaxMs: 60000, // 最高高度から降りきれる長さ
 
 	// --- 運用 ---
-	maxJets: 12, // 同時に存在できる機体数（1機につきメッシュ9個 + エンジン音1個）
+	maxJets: 12, // 同時に存在できる機体数（1機につきメッシュ7個 + エンジン音1個）
 	maxMissiles: 20,
 	boardRange: 6,
 	parkedDespawnMs: 120000, // 誰も乗っていない機体が自動で消えるまでの時間
@@ -88,24 +88,33 @@ const MODES = [
 	{ name: "AFTERBURNER", speed: CFG.afterburnerSpeed, color: "#ff9a4d", engineVol: 0.8, engineRate: 1.5 },
 ]
 
-// 機体の部品。ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]
+// 機体の部品（双発ステルス機。YF-23 と同じ菱形翼 + V字尾翼の構成）。
+// ローカル座標は +x が右、+y が上、+z が機首。rot は [ピッチ, ヨー, ロール]。
+// spin は rot より先にかける回転で、尾翼を板の面の中で45度回して菱形にするのに使う。
+// 少ないメッシュで形を出す工夫:
+//   胴体   2本の角材を機首で重ねてハの字に開き、尖った機首と左右のエンジンを同時に作る
+//   主翼   正方形の薄い板1枚を45度回し、左右の後退翼と、ノズルの間の尾部まで兼ねる
+//   尾翼   斜めに寝かせた2枚で、水平尾翼と垂直尾翼を兼ねる
+const DEG = Math.PI / 180
+const GRAY_DARK = [96, 104, 114]
+const GRAY_LIGHT = [120, 128, 138]
 const PARTS = [
-	{ key: "body", size: [1.1, 0.75, 4.4], pos: [0, 0, -0.3], color: [62, 68, 76] },
-	{ key: "nose", size: [0.6, 0.45, 2.1], pos: [0, -0.06, 2.8], color: [92, 100, 110] },
-	{ key: "canopy", size: [0.62, 0.46, 1.6], pos: [0, 0.52, 0.5], color: [70, 170, 220], opacity: 0.65 },
-	{ key: "wingR", size: [3.1, 0.12, 1.5], pos: [1.75, -0.05, -0.8], rot: [0, 0.52, 0], color: [78, 85, 95] },
-	{ key: "wingL", size: [3.1, 0.12, 1.5], pos: [-1.75, -0.05, -0.8], rot: [0, -0.52, 0], color: [78, 85, 95] },
-	{ key: "tail", size: [3, 0.1, 0.8], pos: [0, 0.05, -2.45], color: [78, 85, 95] },
-	{ key: "finR", size: [0.1, 1.3, 1.1], pos: [0.62, 0.85, -2], rot: [0, 0, -0.32], color: [54, 60, 68] },
-	{ key: "finL", size: [0.1, 1.3, 1.1], pos: [-0.62, 0.85, -2], rot: [0, 0, 0.32], color: [54, 60, 68] },
-	{ key: "nozzle", size: [0.8, 0.6, 0.5], pos: [0, 0, -2.75], color: [34, 34, 38] },
+	{ key: "bodyR", size: [0.44, 0.44, 7.8], pos: [0.36, 0, 0.15], rot: [2 * DEG, -5.6 * DEG, 0], color: GRAY_DARK },
+	{ key: "bodyL", size: [0.44, 0.44, 7.8], pos: [-0.36, 0, 0.15], rot: [2 * DEG, 5.6 * DEG, 0], color: GRAY_DARK },
+	{ key: "canopy", size: [0.42, 0.42, 2.4], pos: [0, 0.18, 1.3], rot: [5 * DEG, 0, 45 * DEG], color: [40, 88, 118], opacity: 0.75 },
+	{ key: "wing", size: [4.2, 0.2, 4.2], pos: [0, 0.08, -1.25], rot: [0, 45 * DEG, 0], color: GRAY_LIGHT },
+	{ key: "finR", size: [0.09, 1.7, 1.7], pos: [1.35, 0.68, -2.75], rot: [0, 0, -48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "finL", size: [0.09, 1.7, 1.7], pos: [-1.35, 0.68, -2.75], rot: [0, 0, 48 * DEG], spin: [45 * DEG, 0, 0], color: GRAY_DARK },
+	{ key: "nozzle", size: [1.64, 0.24, 0.5], pos: [0, 0.05, -3.58], color: [30, 31, 35] },
 ]
-const NOZZLE_GLOW = [null, [150, 60, 10], [255, 110, 20]] // MODES と同じ並び
+const EXHAUSTS = [[0.6, 0.06, -3.95], [-0.6, 0.06, -3.95]] // 左右の噴射口
+const WINGTIPS = [[2.95, 0.08, -1.3], [-2.95, 0.08, -1.3]]
+const NOZZLE_GLOW = [null, [64, 30, 18], [255, 84, 16]] // MODES と同じ並び
 
 const EYE_HEIGHT = 1.5
 const FLY_CENTER_Y = 1 // プレイヤーの足元から機体中心までの高さ
 const PARKED_CENTER_Y = 0.6 // 駐機中の、地面から機体中心までの高さ
-const HIT_HALF = [2.6, 1, 3.8].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
+const HIT_HALF = [2.9, 0.9, 4].map((v) => v * CFG.jetScale) // 機体の当たり判定（中心からの半分の長さ）
 const HOLD_GAP_MS = 260 // この間隔以内の右クリックは「押しっぱなし」とみなす
 const TOOL_COUNT = CFG.tools.length
 const DB_BACKUP = "jetBackup"
@@ -211,7 +220,10 @@ const matToEuler = (m) => [
 // 角度が +180度 と -180度 の境目で一回転して見えないよう、前回値に近い表現へそろえる
 const nearAngle = (a, prev) => a + Math.round((prev - a) / (Math.PI * 2)) * Math.PI * 2
 
-const PART_MATS = PARTS.map((p) => (p.rot ? eulerToMat(p.rot[0], p.rot[1], p.rot[2]) : null))
+const PART_MATS = PARTS.map((p) => {
+	const m = p.rot ? eulerToMat(...p.rot) : null
+	return m && p.spin ? matMul(m, eulerToMat(...p.spin)) : m
+})
 
 // from から dir 方向に maxDist まで進み、最初の固体ブロックまでの距離を返す（無ければ -1）
 const blockDistance = (from, dir, maxDist) => {
@@ -302,6 +314,15 @@ const FIRE_COLORS = [
 	{ timeFraction: 0.4, minColor: [255, 120, 20, 0.9], maxColor: [255, 70, 10, 0.9] },
 	{ timeFraction: 1, minColor: [70, 60, 60, 0], maxColor: [110, 100, 100, 0] },
 ]
+// アフターバーナーの芯。青白く短く光らせ、その外側に FIRE_COLORS の炎を重ねる
+const BURNER_CORE_COLORS = [
+	{ timeFraction: 0, minColor: [215, 230, 255, 1], maxColor: [170, 200, 255, 1] },
+	{ timeFraction: 1, minColor: [255, 170, 90, 0], maxColor: [255, 130, 60, 0] },
+]
+const VAPOR_COLORS = [
+	{ timeFraction: 0, minColor: [245, 248, 255, 0.45], maxColor: [225, 235, 250, 0.45] },
+	{ timeFraction: 1, minColor: [240, 245, 255, 0], maxColor: [225, 235, 250, 0] },
+]
 const SMOKE_COLORS = [
 	{ timeFraction: 0, minColor: [225, 225, 225, 0.8], maxColor: [170, 170, 170, 0.8] },
 	{ timeFraction: 1, minColor: [120, 120, 120, 0], maxColor: [90, 90, 90, 0] },
@@ -320,7 +341,7 @@ const explosionEffect = (pos, scale) => {
 	const [lo, hi] = box(pos, 0.6 * scale)
 	particles({
 		pos1: lo, pos2: hi, dir1: [-1, -0.6, -1], dir2: [1, 1.2, 1], life: [0.3, 0.8],
-		power: [4 * scale, 11 * scale], size: [0.6 * scale, 1.5 * scale], count: 60, colors: FIRE_COLORS, blend: 2,
+		power: [4 * scale, 11 * scale], size: [0.6 * scale, 1.5 * scale], count: 60, colors: FIRE_COLORS,
 	})
 	particles({
 		texture: "pixel_puff_6", pos1: lo, pos2: hi, dir1: [-1, 0, -1], dir2: [1, 1.5, 1], life: [0.8, 1.8],
@@ -948,7 +969,7 @@ const aimFrom = (jet, muzzle, range) => {
 const fireGun = (jet, now) => {
 	const pid = jet.pilot
 	jet.barrel = -jet.barrel
-	const muzzle = add(jet.drawn, matVec(jet.mat, [0.4 * jet.barrel, -0.15, 3.6]), CFG.jetScale)
+	const muzzle = add(jet.drawn, matVec(jet.mat, [0.3 * jet.barrel, -0.1, 4.1]), CFG.jetScale)
 	const dir = jitter(aimFrom(jet, muzzle, CFG.gunRange), CFG.gunSpread)
 	const target = findTarget(muzzle, dir, CFG.gunRange, pid, jet, CFG.gunHitRadius)
 	const reach = target ? target.dist : CFG.gunRange
@@ -991,7 +1012,7 @@ const fireMissile = (jet, now) => {
 	}
 	jet.barrel = -jet.barrel
 	const start = add(jet.drawn, matVec(jet.mat, [1.6 * jet.barrel, -0.4, 1]), CFG.jetScale)
-	const id = missiles.size < CFG.maxMissiles ? createBox([0.32, 0.32, 1.6], [225, 225, 230]) : null
+	const id = missiles.size < CFG.maxMissiles ? createBox([0.22, 0.22, 2], [215, 218, 224]) : null
 	if (id === null) {
 		say(pid, "ミサイルの上限に達しています", "#ff8f8f")
 		return
@@ -1007,7 +1028,7 @@ const fireMissile = (jet, now) => {
 const placeMissile = (m) => {
 	const sign = CFG.meshRotSign
 	api.setPosition(m.id, m.pos[0], m.pos[1], m.pos[2])
-	api.setEntityRotation(m.id, -Math.asin(clamp(m.dir[1], -1, 1)) * sign.pitch, Math.atan2(m.dir[0], m.dir[2]) * sign.yaw, 0)
+	api.setEntityRotation(m.id, -Math.asin(clamp(m.dir[1], -1, 1)) * sign.pitch, Math.atan2(m.dir[0], m.dir[2]) * sign.yaw, Math.PI / 4)
 }
 const removeMissile = (m) => {
 	missiles.delete(m)
@@ -1182,7 +1203,7 @@ const tickFlight = (jet, now, dt) => {
 	jet.forward = len(mixed) < 0.1 ? view : norm(mixed, view)
 	updateAttitude(jet)
 	const yawRate = nearAngle(jet.yaw - oldYaw, 0) / dt
-	jet.roll += (clamp(-yawRate * 0.35, -1, 1) - jet.roll) * 0.2
+	jet.roll += (clamp(-yawRate * 0.45, -1.25, 1.25) - jet.roll) * 0.2
 	updateAttitude(jet)
 
 	const targetSpeed = MODES[jet.mode].speed
@@ -1254,21 +1275,41 @@ const checkCrash = (jet, moved, want, seen, now) => {
 
 const flightEffects = (jet, now) => {
 	const back = jet.forward.map((v) => -v)
-	const tail = add(jet.drawn, matVec(jet.mat, [0, 0, -3.1]), CFG.jetScale)
+	const at = (local) => add(jet.drawn, matVec(jet.mat, local), CFG.jetScale)
+	const tail = at([0, 0.1, -4])
+	// 加算合成だと昼の空で白く飛ぶので、炎は通常の合成で描く。
+	// 噴射の速さに幅を持たせ、1tickで進むぶんの隙間を埋めて炎をつなげる
 	if (jet.mode === 2) {
-		const [lo, hi] = box(tail, 0.15)
-		particles({
-			pos1: lo, pos2: hi, dir1: jitter(back, 0.08), dir2: jitter(back, 0.08), life: [0.08, 0.22],
-			power: [6, 16], size: [0.4, 0.8], count: 10, colors: FIRE_COLORS, blend: 2,
-		})
+		for (const spot of EXHAUSTS) {
+			const [lo, hi] = box(at(spot), 0.1)
+			particles({
+				pos1: lo, pos2: hi, dir1: jitter(back, 0.05), dir2: jitter(back, 0.05), life: [0.08, 0.18],
+				power: [2, 36], size: [0.22, 0.5], count: 8, colors: FIRE_COLORS,
+			})
+			particles({
+				pos1: at(spot), dir1: back, life: [0.05, 0.09], power: [2, 24], size: [0.14, 0.26], count: 5,
+				colors: BURNER_CORE_COLORS,
+			})
+		}
 		if (tickCount % 20 === 0) {
 			api.shakePlayerCamera(jet.pilot, 0.08, 900)
 		}
 	} else if (jet.mode === 1 && tickCount % 3 === 0) {
-		particles({
-			pos1: tail, dir1: back, life: [0.08, 0.18], power: [4, 8], size: [0.25, 0.45], count: 4,
-			colors: FIRE_COLORS, blend: 2,
-		})
+		for (const spot of EXHAUSTS) {
+			particles({
+				pos1: at(spot), dir1: back, life: [0.06, 0.14], power: [4, 8], size: [0.14, 0.26], count: 3,
+				colors: FIRE_COLORS,
+			})
+		}
+	}
+	// 速く飛びながら大きく機体を傾けたときだけ、翼の両端から白い筋を引く
+	if (jet.mode > 0 && Math.abs(jet.roll) > 0.55 && tickCount % 2 === 0) {
+		for (const spot of WINGTIPS) {
+			particles({
+				texture: "pixel_puff_6", pos1: at(spot), dir1: back, life: [0.5, 0.9], power: [0, 0.3], size: [0.15, 0.3],
+				count: 2, colors: VAPOR_COLORS,
+			})
+		}
 	}
 	if (now < jet.flareUntil && tickCount % 2 === 0) {
 		for (const side of [-1, 1]) {

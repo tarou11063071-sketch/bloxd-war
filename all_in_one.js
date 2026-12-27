@@ -1,11 +1,11 @@
 // ============================================================================
-// Bloxd.io World Code : MODERN WARFARE（フロントライン・拠点占領・チームデスマッチ・司令部攻防戦）
+// Bloxd.io World Code : MODERN WARFARE（拠点占領・チームデスマッチ・攻防戦）
 //
 // 使い方 : World Code（F8）にこのファイルを貼り付け、CFG.admins に自分の名前を入れて保存。
 //          戦場の中心にしたい地面に立ち、チャットで !buildwar here を2回入力すると建築する。
 //          2人以上集まると、ロビーの投票で決まったモードで試合が始まる。
 //          前の版で建てた戦場があるときは、!buildwar を2回入力すると、同じ場所に広い新しい戦場を建て直す。
-//          司令部攻防戦は専用の要塞を使う。!buildwar のあとに !buildhq を2回入力すると建築し、投票で選べるようになる。
+//          攻防戦は専用の要塞を使う。!buildwar のあとに !buildhq を2回入力すると建築し、投票で選べるようになる。
 // 兵器   : jet_fighter.js を、このファイルの「下」にまるごと貼り付けると、戦闘機・攻撃機・輸送機・戦車が使える。
 // 選択   : ロビーのNPCか、Bキーのショップで、兵科・モード投票・称号などを選ぶ
 // 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
@@ -19,7 +19,7 @@
 // 1. 設定
 // ============================================================================
 const CFG = {
-	mode: "frontline", // だれも投票しなかったときのモード（frontline / conquest / deathmatch / hq_assault）
+	mode: "conquest", // だれも投票しなかったときのモード（conquest / deathmatch / hq_assault）
 
 	// --- 管理者 ---
 	admins: ["YourName"], // !buildwar などを使えるプレイヤー名
@@ -31,15 +31,14 @@ const CFG = {
 	matchSec: 12 * 60,
 	resultSec: 10,
 	emptyTeamSec: 20, // 片方のチームが全員抜けてから、この秒数で試合を終える
-	initialTickets: 300, // コンクエスト
-	deathmatchTickets: 75, // チームデスマッチ
-	killTickets: 1, // 1キルで減る、倒された側のチケット
-	bleedSec: 2, // 拠点の過半数を持つチームが、この秒数ごとに相手のチケットを減らす
-	bleedByFlags: { 2: 1, 3: 2 }, // 持っている拠点の数 -> 減らす枚数
 
-	// --- フロントライン（Bloxd.io 公式の Frontline を参考にした、拠点を持ち続けるほど有利になるモード） ---
-	frontline: {
+	// --- チームデスマッチ（deathmatch） ---
+	deathmatchKills: 60, // チーム全体で、先にこの数だけ倒したほうの勝ち
+
+	// --- 拠点占領（conquest）。Bloxd.io 公式の Frontline を参考に、拠点を持ち続けるほど有利にしてある ---
+	conquest: {
 		tickets: 300,
+		killTickets: 1, // 1キルで減る、倒された側のチケット
 		bleedSec: 4, // 拠点を持っているチームが、この秒数ごとに相手のチケットを減らす
 		bleedByFlags: { 1: 1, 2: 2, 3: 3 }, // 持っている拠点の数 -> 減らす枚数。1つだけでも減らせる
 		respawnSec: 5,
@@ -47,7 +46,7 @@ const CFG = {
 		rallyRespawnSec: 2,
 	},
 
-	// --- 司令部攻防戦（hq_assault）。赤が攻め、青が守り。3つの拠点を順番に攻める ---
+	// --- 攻防戦（hq_assault）。赤が攻め、青が守り。3つの拠点を順番に攻める ---
 	hqMatchSec: 12 * 60,
 	hqDefenseTickets: 100, // 守り側のチケット。守り側が1人倒れるたびに1減り、0になると守り側は復活できなくなる
 	hqDefenseTicketBonus: 35, // 拠点が1つ落ちるたびに、守り側へ足すチケット
@@ -60,7 +59,7 @@ const CFG = {
 	hqSorties: { red: { tank: 2, attacker: 1, transport: 1 }, blue: { stealth: 2 } }, // 陣営ごとに使える兵器と、同時に出せる数
 
 	// --- 復活 ---
-	respawnSec: 3, // 拠点占領とチームデスマッチ
+	respawnSec: 3, // チームデスマッチ
 	spawnShieldSec: 3, // 復活直後の無敵時間。自分から攻撃すると切れる
 
 	// --- 拠点 ---
@@ -143,7 +142,7 @@ const CFG = {
 		},
 	},
 
-	// --- 司令部攻防戦の要塞（!buildhq で建てる） ---
+	// --- 攻防戦の要塞（!buildhq で建てる） ---
 	// 西の低地から東の司令部へ、2段の崖を上がっていく。座標は要塞の中心からのずれで、y は足元の地面の高さ
 	hqMap: {
 		offset: [0, 0, 320], // 上の戦場の中心から、要塞の中心までのずれ。戦場と重ならないようにする
@@ -412,7 +411,7 @@ const flipBase = (base) => ({
 	motorPool: flipZone(base.motorPool),
 	safe: base.safe.map(flipZone),
 })
-// 戦場は2つ。war はフロントラインなどで使い、上空にロビーがある。hq は司令部攻防戦の要塞
+// 戦場は2つ。war は拠点占領とチームデスマッチで使い、上空にロビーがある。hq は攻防戦の要塞
 //   version   形を変えたら1つ増やす。古い版で建てた戦場は、建て直すまで使わない
 //   dbBuilt   建築が済んだ場所と版の記録     dbDamage  まだ直していない場所の記録。World Code を保存し直しても修復を続けるために使う
 //   origin    戦場の中心     place  建てた場所（まだなら null）     ready  使える状態か
@@ -445,7 +444,7 @@ const FIELDS = {
 		bases: CFG.hqMap.bases, createPlan: () => createHqPlan(),
 	}),
 }
-let field = FIELDS.war // いま使っている戦場。司令部攻防戦の間だけ hq になる
+let field = FIELDS.war // いま使っている戦場。攻防戦の間だけ hq になる
 const baseOf = (team) => field.bases[team]
 // 人が立つ位置。ずれの y は「地面の上に立つ高さ」を 0 とし、ブロックの真ん中に合わせる
 const standIn = ({ origin }, [x, y, z]) => [origin[0] + x + 0.5, origin[1] + y + 1, origin[2] + z + 0.5]
@@ -838,9 +837,10 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 // ============================================================================
 // 7. ゲームモード
 // ============================================================================
-// 旗を取り合うモードは createMode で、司令部攻防戦は createHqMode で作る。MODES に足すと投票に出る。
+// 旗を取り合うモードは createMode で、攻防戦は createHqMode で作る。MODES に足すと投票に出る。
 //   name, icon, desc   投票画面の表示      goal, guide   開始時の全体の案内と、本人への案内
-//   tickets            最初のチケット      flagIds       使う拠点（空なら、倒した数だけで勝負する）
+//   tickets            最初のチケット      flagIds       使う拠点
+//   killGoal           これがあるモードはチケットを使わず、先にこの数だけ倒したチームの勝ち
 //   bleed, bleedSec    持っている拠点の数 -> bleedSec 秒ごとに減らす相手のチケット
 //   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
 //   flagSpawn          true なら、占領した拠点から復活する。false なら、自陣寄りの前哨地点から復活する
@@ -850,14 +850,14 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 const { flags } = FIELDS.war
 
 const createMode = (info) => {
-	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: CFG.bleedSec, flagSpawn: false, respawnSec: CFG.respawnSec, rally: false }, info)
-	const { flagIds, bleed, bleedSec, flagSpawn, respawnSec, rally } = settings
+	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: 1, flagSpawn: false, respawnSec: CFG.respawnSec, rally: false, killGoal: 0 }, info)
+	const { flagIds, bleed, bleedSec, flagSpawn, respawnSec, rally, killGoal } = settings
 	const used = flags.filter((f) => flagIds.includes(f.id))
 	const held = (team) => used.filter((f) => f.owner === team).length
 	// 拠点の持ち主を並べた1行
 	const status = () => {
 		if (used.length === 0) {
-			return [styled("敵を倒してチケットを減らす", NEUTRAL.color)]
+			return [styled(`先に${killGoal}キルで勝利`, NEUTRAL.color)]
 		}
 		return used.map((f, i) => {
 			const side = TEAMS[f.owner] || NEUTRAL
@@ -886,19 +886,24 @@ const createMode = (info) => {
 		// 拠点を占領したとき
 		onCapture(team, now) {
 			if (rally) {
-				match.rallyUntil[team] = now + CFG.frontline.rallySec * 1000
-				teamMembers(team).forEach((id) => say(id, `ラリー発動。${CFG.frontline.rallySec}秒間、味方の復活が${CFG.frontline.rallyRespawnSec}秒に早まります`, "#8fe388"))
+				match.rallyUntil[team] = now + CFG.conquest.rallySec * 1000
+				teamMembers(team).forEach((id) => say(id, `ラリー発動。${CFG.conquest.rallySec}秒間、味方の復活が${CFG.conquest.rallyRespawnSec}秒に早まります`, "#8fe388"))
 			}
 		},
-		respawnSec: (team, now) => (now < match.rallyUntil[team] ? CFG.frontline.rallyRespawnSec : respawnSec),
+		respawnSec: (team, now) => (now < match.rallyUntil[team] ? CFG.conquest.rallyRespawnSec : respawnSec),
 		onKill(attacker, victim) {
-			loseTickets(teamOf[victim], CFG.killTickets)
+			if (killGoal === 0) {
+				loseTickets(teamOf[victim], CFG.conquest.killTickets)
+			} else if (Math.max(match.tickets.red, match.tickets.blue) < killGoal) {
+				match.tickets[teamOf[attacker]]++ // このモードでは、チームのキル数を入れておく
+			}
 		},
 		onDeath: () => undefined,
 		// 勝ったチーム。まだ決まらなければ null
 		winner(timeUp) {
 			const { red, blue } = match.tickets
-			if (!timeUp && red > 0 && blue > 0) {
+			const decided = killGoal > 0 ? Math.max(red, blue) >= killGoal : Math.min(red, blue) <= 0
+			if (!timeUp && !decided) {
 				return null
 			}
 			return red === blue ? "draw" : red > blue ? "red" : "blue"
@@ -910,7 +915,7 @@ const createMode = (info) => {
 		},
 		startPoint: (id) => baseSpawn(teamOf[id]), // 試合の始まりは、いつも基地から
 		rows: () => [
-			[`チケット  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
+			[`${killGoal > 0 ? "キル" : "チケット"}  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
 			[status().map((part) => part.str).join(""), "#ffffff"],
 		],
 		hudLines(id, now) {
@@ -923,7 +928,7 @@ const createMode = (info) => {
 				...(rallyLeft > 0 ? [hudLine(`ラリー中  残り${rallyLeft}秒`, "#8fe388")] : []),
 			]
 		},
-		score: () => `残りチケット 赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`,
+		score: () => `${killGoal > 0 ? "チームのキル" : "残りチケット"} 赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`,
 		// 方向矢印の目標。無ければ null
 		target(id) {
 			const pos = api.getPosition(id)
@@ -986,7 +991,7 @@ const outpostSpawnPoint = (team) => {
 	return danger ? null : openSpot(standAt(pick(outpost.spawns[team])))
 }
 
-// --- 司令部攻防戦 ---
+// --- 攻防戦 ---
 // 攻め側（赤）が、3つの拠点を順番に落としていく。守り側（青）はチケットが尽きると復活できない
 const createHqMode = (info) => {
 	const points = FIELDS.hq.flags
@@ -1117,27 +1122,21 @@ const safestSpot = (team, spots) => {
 }
 
 const MODES = {
-	frontline: createMode({
-		name: "フロントライン", icon: "fa-solid fa-crown", tickets: CFG.frontline.tickets, flagIds: ["A", "B", "C"],
-		bleed: CFG.frontline.bleedByFlags, bleedSec: CFG.frontline.bleedSec, flagSpawn: true, respawnSec: CFG.frontline.respawnSec, rally: true,
+	conquest: createMode({
+		name: "拠点占領", icon: "fa-solid fa-flag", tickets: CFG.conquest.tickets, flagIds: ["A", "B", "C"],
+		bleed: CFG.conquest.bleedByFlags, bleedSec: CFG.conquest.bleedSec, flagSpawn: true, respawnSec: CFG.conquest.respawnSec, rally: true,
 		desc: "敵を倒すか、拠点を持ち続けて相手のチケットを減らす。1つでも持っていれば減り、占領すると味方の復活が早くなる",
 		goal: "敵を倒し、拠点を守り続けて、相手のチケットを0にしよう",
 		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります",
 	}),
-	conquest: createMode({
-		name: "拠点占領", icon: "fa-solid fa-flag", tickets: CFG.initialTickets, flagIds: ["A", "B", "C"], bleed: CFG.bleedByFlags, flagSpawn: true,
-		desc: "拠点の過半数を持つか、敵を倒して、相手のチケットを減らす",
-		goal: "拠点を占領して相手のチケットを0にしよう",
-		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう",
-	}),
 	deathmatch: createMode({
-		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: CFG.deathmatchTickets,
-		desc: "拠点は無し。敵を倒した数で勝負する",
-		goal: `先に${CFG.deathmatchTickets}人倒そう`,
-		guide: "敵を倒すと、相手のチケットが減ります",
+		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: 0, killGoal: CFG.deathmatchKills,
+		desc: `拠点は無し。チーム全体で先に${CFG.deathmatchKills}キルしたほうの勝ち`,
+		goal: `チーム全体で、先に${CFG.deathmatchKills}キルしよう`,
+		guide: `敵を倒すとチームのキル数が増えます。先に${CFG.deathmatchKills}キルで勝ちです`,
 	}),
 	hq_assault: createHqMode({
-		name: "司令部攻防戦", icon: "fa-solid fa-chess-rook", tickets: 0,
+		name: "攻防戦", icon: "fa-solid fa-chess-rook", tickets: 0,
 		desc: "赤が攻め、青が守る。攻め側は無限に復活でき、3つの拠点を順番に落とせば勝ち。守り側はチケットが尽きる前に、時間まで守り切れば勝ち",
 		goal: "赤は3つの拠点を順番に落とせ。青は司令部を守り切れ",
 		guide: { red: "矢印の拠点に味方と踏み込み、守り側より多い人数でゲージを100%にしましょう。何度でも復活できます", blue: "矢印の拠点を守りましょう。固定砲台は右クリックで使えます。1人倒れるたびにチケットが1減ります" },
@@ -1145,8 +1144,8 @@ const MODES = {
 }
 // 戦場が建築済みで、いま選べるモードか
 const isModeOpen = (key) => FIELDS[MODES[key].field].ready
-const defaultMode = () => (has(MODES, CFG.mode) && isModeOpen(CFG.mode) ? MODES[CFG.mode] : MODES.frontline)
-let mode = MODES.frontline
+const defaultMode = () => (has(MODES, CFG.mode) && isModeOpen(CFG.mode) ? MODES[CFG.mode] : MODES.conquest)
+let mode = MODES.conquest
 
 // --- モード投票 ---
 const voteCount = (key) => [...votes.values()].filter((vote) => vote === key).length
@@ -1266,7 +1265,7 @@ const spawnFor = (id) => mode.spawnPoint(id) || baseSpawn(teamOf[id])
 const sideName = (team) => (mode.roles ? `${mode.roles[team]}（${TEAMS[team].name}）` : TEAMS[team].name)
 const facingEnemy = (team) => [TEAMS[team].side, 0, 0]
 
-// --- 観戦（司令部攻防戦で、守り側のチケットが尽きたあと） ---
+// --- 観戦（攻防戦で、守り側のチケットが尽きたあと） ---
 // 体は見えなくして戦場の上空に浮かせ、カメラだけを生き残っている味方に付ける
 const spectators = new Map() // プレイヤーID -> { target 見ている味方, ready 準備が済んだか }
 // 場に出ている（または、復活を認められて出る途中の）人か
@@ -2403,7 +2402,7 @@ const createPlanTools = () => {
 	return { jobs, fill, both, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter }
 }
 
-// フロントラインなどで使う戦場
+// 拠点占領とチームデスマッチで使う戦場
 const createPlan = () => {
 	const { jobs, fill, both, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter } = createPlanTools()
 	const { halfX, halfZ, clearHeight, digDepth, lobby, base } = CFG.map
@@ -2689,7 +2688,7 @@ const hillHeight = (x, z) => {
 	return HILL_RADII.filter((r) => hillSpans(r).some(([w, d]) => Math.abs(x - cx) <= w && Math.abs(z - cz) <= d)).length
 }
 
-// 司令部攻防戦の要塞。西（赤・攻め側）の低地から、東（青・守り側）の司令部へ、2段の崖を上がる
+// 攻防戦の要塞。西（赤・攻め側）の低地から、東（青・守り側）の司令部へ、2段の崖を上がる
 const createHqPlan = () => {
 	const { jobs, fill, at, walls, sandbags, stairs, circle, hall, runway, motorPool, house, flagStand, scatter } = createPlanTools()
 	const { halfX, halfZ, clearHeight, digDepth, terraces, flags: points, bases } = CFG.hqMap
@@ -3263,7 +3262,7 @@ const finishBuild = () => {
 	Object.assign(builder, { running: false, target: null, jobs: [], next: 0 })
 	saveBuiltPlace(target, target.version)
 	showVotes()
-	announce(target === FIELDS.war ? "戦場が完成しました。ロビーへ移動します" : "要塞が完成しました。モード投票で「司令部攻防戦」を選べます", "#ffd27a", "levelup")
+	announce(target === FIELDS.war ? "戦場が完成しました。ロビーへ移動します" : "要塞が完成しました。モード投票で「攻防戦」を選べます", "#ffd27a", "levelup")
 	for (const id of api.getPlayerIds()) {
 		safe(() => enterLobby(id))
 	}
@@ -3430,10 +3429,10 @@ const COMMANDS = {
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank   降りるときは !eject")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
-		say(id, "司令部攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで使い、2番目のスロットか !eject で離れます")
+		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで使い、2番目のスロットか !eject で離れます")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
 		if (isAdmin(id)) {
-			say(id, "管理者: !buildwar here 足元に戦場を建築   !buildhq 司令部攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える")
+			say(id, "管理者: !buildwar here 足元に戦場を建築   !buildhq 攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える")
 		}
 	},
 	"!buildwar": requestBuild(FIELDS.war),
@@ -3625,7 +3624,7 @@ onEntityDeleted = (eId) => {
 // 召喚   : !jet（!jet stealth）ステルス戦闘機   !jet attacker 対地攻撃機
 //          !jet transport（!transport）輸送機   !tank 主力戦車
 // 降りる : !eject または専用のスロット。空中なら、脱出してグライダーで降りる
-// 砲台   : 対空砲・対戦車砲・重機関銃は、司令部攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
+// 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
 //          試合情報の表示が自動で有効になる。単体でもそのまま動く
 // ============================================================================
@@ -3762,7 +3761,7 @@ const CFG = {
 		],
 	},
 
-	// --- 固定砲台（司令部攻防戦で、守り側の陣地に置かれる） ---
+	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる） ---
 	turret: {
 		rebuildSec: 60, // 壊されてから、自動で直るまでの秒数
 		bulletDamageMult: 0.35, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける

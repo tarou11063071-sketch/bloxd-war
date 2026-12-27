@@ -470,6 +470,11 @@ const restoreSkillItem = (id) => {
 		api.giveItem(id, item, amount, skillAttributes(skill))
 	}
 }
+// 兵科の装備に、その名前の物がいくつ入っているか
+const kitAmount = (items, name) => {
+	const entry = items.find((item) => item[0] === name)
+	return entry ? entry[1] || 1 : 0
+}
 // 買った物資と掘ったブロックを数えて預かる。兵科の装備と同じ物は、配られる分を引いて増えないようにする
 const stashSupplies = (id) => {
 	const { armed, keepNames, stash } = profileOf(id)
@@ -477,7 +482,7 @@ const stashSupplies = (id) => {
 		return
 	}
 	for (const name of keepNames) {
-		const [, inKit = 1] = CLASSES[armed].items.find(([item]) => item === name) || [name, 0]
+		const inKit = kitAmount(CLASSES[armed].items, name)
 		const amount = Math.max(0, api.getInventoryItemAmount(id, name) - inKit)
 		stash[name] = (stash[name] || 0) + amount
 	}
@@ -722,9 +727,9 @@ const flags = CFG.map.flags.map((f) => ({
 }))
 const FLAG_POLE = 8 // 旗ざおの高さ
 
-const createMode = ({
-	flagIds = [], bleed = {}, bleedSec = CFG.bleedSec, flagSpawn = false, respawnSec = CFG.respawnSec, rally = false, ...info
-}) => {
+const createMode = (info) => {
+	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: CFG.bleedSec, flagSpawn: false, respawnSec: CFG.respawnSec, rally: false }, info)
+	const { flagIds, bleed, bleedSec, flagSpawn, respawnSec, rally } = settings
 	const used = flags.filter((f) => flagIds.includes(f.id))
 	const held = (team) => used.filter((f) => f.owner === team).length
 	const clear = () => {
@@ -865,8 +870,8 @@ let mode = MODES[CFG.mode] || MODES.frontline
 // --- モード投票 ---
 const voteCount = (key) => [...votes.values()].filter((vote) => vote === key).length
 const showVotes = () => {
-	for (const [key, { desc }] of Object.entries(MODES)) {
-		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${desc}（いま${voteCount(key)}票）` }))
+	for (const [key, info] of Object.entries(MODES)) {
+		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${info.desc}（いま${voteCount(key)}票）` }))
 	}
 }
 const castVote = (id, key) => {
@@ -1179,11 +1184,12 @@ const isProtected = (x, y, z) => {
 	if (ly >= -2 && base.safe.some(({ x1, x2, z1, z2 }) => -Math.abs(lx) >= x1 && -Math.abs(lx) <= x2 && lz >= z1 && lz <= z2)) {
 		return true
 	}
-	const inFlag = flags.some(({ pos: [fx, fy, fz] }) => {
+	const inFlag = flags.some(({ pos }) => {
+		const [fx, fy, fz] = pos
 		const [dx, dy, dz] = [lx - fx, ly - fy, lz - fz]
 		return Math.abs(dz) <= 1 && dy >= -2 && dy <= FLAG_POLE + 1 && dx >= -1 && dx <= (dy >= FLAG_POLE - 2 ? 4 : 1)
 	})
-	return inFlag || npcs.some(({ pos: [nx, ny, nz] }) => Math.abs(lx - nx) <= 1 && Math.abs(lz - nz) <= 1 && ly >= ny - 1 && ly <= ny + 3)
+	return inFlag || npcs.some(({ pos }) => Math.abs(lx - pos[0]) <= 1 && Math.abs(lz - pos[2]) <= 1 && ly >= pos[1] - 1 && ly <= pos[1] + 3)
 }
 const isFull = (x, y, z) => changedBlocks.size >= CFG.blocks.maxChanged && !changedBlocks.has(cellKey(x, y, z))
 
@@ -1365,7 +1371,7 @@ const tickRepairs = () => {
 }
 // 控えを失った区画を、読み込まれた所から1組ずつ設計図どおりに建て直す
 const restoreTiles = () => {
-	const i = restoreGroups.findIndex((jobs) => jobs.every(({ from: [x, y, z] }) => api.isBlockInLoadedChunk(x, y, z)))
+	const i = restoreGroups.findIndex((jobs) => jobs.every(({ from }) => api.isBlockInLoadedChunk(from[0], from[1], from[2])))
 	if (i >= 0) {
 		restoreGroups[i].forEach(({ from, to, block }) => api.setBlockRect(from, to, block))
 		restoreGroups.splice(i, 1)
@@ -1408,7 +1414,7 @@ const loadDamage = () => {
 // 9. 兵器の出撃枠
 // ============================================================================
 // 出撃枠の種類ごとに1つ作る
-const createSortieDesk = ({ label, unit = "機", settings, zoneName, inZone }) => {
+const createSortieDesk = ({ label, unit, settings, zoneName, inZone }) => {
 	const active = new Map() // 出撃中のプレイヤーID -> チーム
 	const readyAt = new Map() // プレイヤーID -> 次に出撃できる時刻
 	const waitOf = (id) => Math.max(0, Math.ceil(((readyAt.get(id) || 0) - api.now()) / 1000))
@@ -1476,8 +1482,8 @@ const inBaseZone = (id, team, { x1, x2, z1, z2 }, margin) => {
 }
 const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, team, CFG.map.base.runway, 8)
 const desks = {
-	jet: createSortieDesk({ label: "戦闘機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
-	transport: createSortieDesk({ label: "輸送機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
+	jet: createSortieDesk({ label: "戦闘機", unit: "機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
+	transport: createSortieDesk({ label: "輸送機", unit: "機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
 	tank: createSortieDesk({
 		label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
 		inZone: (id, team) => inBaseZone(id, team, CFG.map.base.motorPool, 4),
@@ -1518,8 +1524,8 @@ const buySortie = (id, key) => {
 }
 // 復活待ちの間だけ、出撃ボタンを値段の表示に変える
 const showSortieShop = (id) => {
-	for (const [key, { group }] of Object.entries(SORTIES)) {
-		const desk = deskOf(group)
+	for (const [key, sortie] of Object.entries(SORTIES)) {
+		const desk = deskOf(sortie.group)
 		const price = desk.priceOf(key)
 		if (price) {
 			show(id, "sortie:" + key, { buyButtonText: playing() && desk.waitOf(id) ? `${price}コイン` : "出撃" }, (changes) => api.updateShopItemForPlayer(id, SHOP_SORTIE, key, changes))
@@ -1595,7 +1601,7 @@ const hudText = (id, now) => {
 		return [
 			title, line(state),
 			line("次のモードの投票", "#ffd27a"),
-			...Object.entries(MODES).map(([key, { name }]) => line(`${name}  ${voteCount(key)}票${key === myVote ? "  投票済み" : ""}`, key === myVote ? "#8fe388" : "#ffffff")),
+			...Object.entries(MODES).map(([key, info]) => line(`${info.name}  ${voteCount(key)}票${key === myVote ? "  投票済み" : ""}`, key === myVote ? "#8fe388" : "#ffffff")),
 			line("兵科  " + kit), line("称号  " + TITLES[profile.title].name, TITLES[profile.title].color),
 			line("NPC か Bキーのショップで変更", "#c8d2dc"),
 			line(`通算キル ${profile.kills}  占領 ${profile.captures}  勝利 ${profile.wins}`), coins,
@@ -1649,7 +1655,7 @@ const chatChannelOf = (id) => {
 	const { chatPicked, chatForced } = profileOf(id)
 	return (chatForced || chatPicked) === "team" && teamOf[id] ? teamOf[id] : "all"
 }
-const CHAT_WORDS = { all: "all", 全体: "all", team: "team", チーム: "team", red: "red", 赤: "red", 赤チーム: "red", blue: "blue", 青: "blue", 青チーム: "blue" }
+const CHAT_WORDS = { all: "all", "全体": "all", team: "team", "チーム": "team", red: "red", "赤": "red", "赤チーム": "red", blue: "blue", "青": "blue", "青チーム": "blue" }
 const switchChat = (id, word) => {
 	const team = teamOf[id]
 	const key = word.toLowerCase()
@@ -1999,14 +2005,16 @@ const createPlan = () => {
 		put(cx + 3, 1, cz - 1, cx + 3, 1, cz, "Cracked Stone Bricks")
 	}
 
-	const flagStand = ({ pos: [x, y, z] }) => {
+	const flagStand = ({ pos }) => {
+		const [x, y, z] = pos
 		fill(x - 1, y, z - 1, x + 1, y, z + 1, "Smooth Stone")
 		fill(x, y + 1, z, x, y + FLAG_POLE, z, "Block of Iron")
 	}
 
 	// 拠点A : 市街地廃墟。座標は旗を原点として書く
 	const city = () => {
-		const { pos: [cx, , cz], radius } = CFG.map.flags[0]
+		const { pos, radius } = CFG.map.flags[0]
+		const [cx, , cz] = pos
 		const put = at(fill, cx, cz)
 		put(-46, 0, -33, 46, 0, 29, "Gray Concrete")
 		circle(put, 0, 0, radius, 0, "Stone Bricks")
@@ -2029,7 +2037,8 @@ const createPlan = () => {
 
 	// 拠点B : 中央司令基地。座標は旗を原点として書く
 	const command = () => {
-		const { pos: [cx, , cz], radius } = CFG.map.flags[1]
+		const { pos, radius } = CFG.map.flags[1]
+		const [cx, , cz] = pos
 		const put = at(fill, cx, cz)
 		// 前後左右の4か所に同じ物を置く
 		const four = (x1, y1, z1, x2, y2, z2, block) => {
@@ -2085,7 +2094,8 @@ const createPlan = () => {
 
 	// 拠点C : 丘陵通信基地。6段の高台
 	const hill = () => {
-		const { pos: [cx, , cz], radius } = CFG.map.flags[2]
+		const { pos, radius } = CFG.map.flags[2]
+		const [cx, , cz] = pos
 		HILL_RADII.forEach((r, i) => {
 			for (const [w, d] of hillSpans(r)) {
 				fill(cx - w, i + 1, cz - d, cx + w, i + 1, cz + d, i > 3 ? "Rocky Dirt" : "Grass Block")
@@ -2120,8 +2130,11 @@ const createPlan = () => {
 
 	// 拠点の間の平地。左右に同じ物を置き、丘の周りの空き地だけは別に埋める
 	const midfield = () => {
-		for (const [put, { sandbags: bags, rocks, trucks = [], trees, containers = [], houses }] of [[both, FIELD], [fill, HILL_SIDE]]) {
-			for (const [x, z] of bags) {
+		for (const [put, area] of [[both, FIELD], [fill, HILL_SIDE]]) {
+			const { rocks, trees, houses } = area
+			const trucks = area.trucks || []
+			const containers = area.containers || []
+			for (const [x, z] of area.sandbags) {
 				sandbags(put, x, z, x + 4, z)
 			}
 			for (const [x, z] of rocks) {
@@ -2376,7 +2389,9 @@ const saveBuiltPlace = (version) => {
 	safe(() => api.setLobbyDbValue(DB_BUILT, [version, OX, OY, OZ].join(",")))
 }
 const loadBuiltPlace = () => {
-	const [version, ...origin] = String(safe(() => api.getLobbyDbValue(DB_BUILT), null)).split(",").map(Number)
+	const saved = String(safe(() => api.getLobbyDbValue(DB_BUILT), null)).split(",").map(Number)
+	const version = saved[0]
+	const origin = saved.slice(1)
 	if (origin.length === 3 && origin.every(Number.isInteger)) {
 		setOrigin(origin)
 		builder.place = origin
@@ -2599,7 +2614,9 @@ onClose = () => {
 
 onPlayerChat = (playerId, chatMessage, channelName) => {
 	safe(() => noteChatChannel(playerId, channelName))
-	const [name, word = ""] = String(chatMessage).trim().split(/\s+/)
+	const words = String(chatMessage).trim().split(/\s+/)
+	const name = words[0]
+	const word = words[1] || ""
 	const command = has(COMMANDS, name.toLowerCase()) && COMMANDS[name.toLowerCase()]
 	if (command) {
 		safe(() => command(playerId, api.now(), word))
@@ -5241,10 +5258,10 @@ const settleTank = (jet, dt) => {
 	const highest = Math.max(...jet.tops)
 	const heights = jet.tops.map((top) => Math.max(top, highest - 2))
 	const mean = (test) => average(heights.filter((_, i) => test(TRACK_POINTS[i])))
-	const front = mean(([, z]) => z > 2)
-	const rear = mean(([, z]) => z < -2)
-	const right = mean(([x]) => x > 1)
-	const left = mean(([x]) => x < -1)
+	const front = mean((point) => point[1] > 2)
+	const rear = mean((point) => point[1] < -2)
+	const right = mean((point) => point[0] > 1)
+	const left = mean((point) => point[0] < -1)
 	const y = (front + rear) / 2
 	const pitch = -Math.atan2(front - rear, TANK_LENGTH)
 	const roll = Math.atan2(right - left, TANK_WIDTH)
@@ -5780,7 +5797,10 @@ tick = mark((ms) => {
 
 const prevChat = existing(typeof onPlayerChat === "undefined" ? null : onPlayerChat)
 onPlayerChat = mark((playerId, message, channelName) => {
-	const [name, word = "", extra] = String(message).trim().toLowerCase().split(/\s+/)
+	const words = String(message).trim().toLowerCase().split(/\s+/)
+	const name = words[0]
+	const word = words[1] || ""
+	const extra = words[2]
 	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet")) {
 		safe(() => COMMANDS[name](playerId, api.now(), word))
 		return false

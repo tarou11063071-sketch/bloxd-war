@@ -2517,10 +2517,10 @@ const settleTank = (jet, dt) => {
 	const highest = Math.max(...jet.tops)
 	const heights = jet.tops.map((top) => Math.max(top, highest - 2))
 	const mean = (test) => average(heights.filter((_, i) => test(TRACK_POINTS[i])))
-	const front = mean(([, z]) => z > 2)
-	const rear = mean(([, z]) => z < -2)
-	const right = mean(([x]) => x > 1)
-	const left = mean(([x]) => x < -1)
+	const front = mean((point) => point[1] > 2)
+	const rear = mean((point) => point[1] < -2)
+	const right = mean((point) => point[0] > 1)
+	const left = mean((point) => point[0] < -1)
 	const y = (front + rear) / 2
 	const pitch = -Math.atan2(front - rear, TANK_LENGTH)
 	const roll = Math.atan2(right - left, TANK_WIDTH)
@@ -3056,7 +3056,10 @@ tick = mark((ms) => {
 
 const prevChat = existing(typeof onPlayerChat === "undefined" ? null : onPlayerChat)
 onPlayerChat = mark((playerId, message, channelName) => {
-	const [name, word = "", extra] = String(message).trim().toLowerCase().split(/\s+/)
+	const words = String(message).trim().toLowerCase().split(/\s+/)
+	const name = words[0]
+	const word = words[1] || ""
+	const extra = words[2]
 	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet")) {
 		safe(() => COMMANDS[name](playerId, api.now(), word))
 		return false

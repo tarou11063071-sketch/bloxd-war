@@ -82,7 +82,7 @@ const CFG = {
 
 	// --- 兵器の出撃枠（jet は、ステルス戦闘機と対地攻撃機の合計） ---
 	// 撃墜されるか空中で脱出すると、lostCooldownSec 秒で自動的に復活する。price のコインを払えば、待たずにすぐ出撃できる
-	jet: { maxPerTeam: 2, lostCooldownSec: 120, runwayOnly: true, price: { stealth: 60, attacker: 80 } },
+	jet: { maxPerTeam: 3, lostCooldownSec: 120, runwayOnly: true, price: { stealth: 60, attacker: 80 } },
 	transport: { maxPerTeam: 1, lostCooldownSec: 60 },
 	// 戦車（主力戦車と軽戦車の合計）は、lossesBeforeCooldown 両を失うまでは、すぐ次を出せる。その数に達すると復活待ちになり、数え直す
 	tank: { maxPerTeam: 3, lostCooldownSec: 60, lossesBeforeCooldown: 2 },
@@ -306,7 +306,7 @@ const STAT_NAMES = { kills: "キル", captures: "拠点占領", wins: "勝利", 
 
 // 出撃できる兵器。group は出撃枠の種類、キーは jet_fighter.js の機種名
 const SORTIES = {
-	stealth: { name: "ステルス戦闘機", group: "jet", icon: "fa-solid fa-rocket-launch", desc: "速い万能機。機銃・ミサイル・爆弾8発。滑走路の近くで選ぶ" },
+	stealth: { name: "ステルス戦闘機", group: "jet", icon: "fa-solid fa-rocket-launch", desc: "速い万能機。機銃・ミサイル・TNT爆弾40発。滑走路の近くで選ぶ" },
 	attacker: { name: "対地攻撃機", group: "jet", icon: "fa-solid fa-fire", desc: "遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ" },
 	transport: { name: "輸送機", group: "transport", icon: "fa-solid fa-person-falling-burst", desc: "6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ" },
 	tank: { name: "主力戦車", group: "tank", icon: "fa-solid fa-truck", desc: "2人乗り。頑丈で、120mm主砲と重機関銃を持つ。車両エリアの近くで選ぶ" },
@@ -315,9 +315,8 @@ const SORTIES = {
 }
 
 const SPAWN_CHOICES = {
-	auto: { name: "自動", icon: "fa-solid fa-location-check", desc: "前線にいちばん近い、自チームの拠点。無ければ基地" },
+	auto: { name: "自動", icon: "fa-solid fa-location-check", desc: "チームデスマッチと攻防戦では、前線の復活地点。拠点占領では、いつも自陣の基地" },
 	base: { name: "自陣基地", icon: "fa-solid fa-house", desc: "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ" },
-	...Object.fromEntries(CFG.map.flags.map((f) => [f.id, { name: "拠点" + f.id, icon: "fa-solid fa-flag", desc: f.name + "。占領していない間は基地になる" }])),
 }
 
 const SHOP_CLASS = "warClass"
@@ -1014,15 +1013,15 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 //   killGoal           これがあるモードはチケットを使わず、先にこの数だけ倒したチームの勝ち
 //   bleed, bleedSec    持っている拠点の数 -> bleedSec 秒ごとに減らす相手のチケット
 //   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
-//   flagSpawn          true なら、占領した拠点から復活する。false なら、自陣寄りの前哨地点から復活する
+//   outpostSpawn       true なら、自陣寄りの前哨地点から復活する。false なら、いつも自陣の基地から復活する
 //   field              使う戦場。どちらのモードも、下の関数を同じ名前で持つ
 //     uses, start, leave, second, advance, onCapture, onKill, onDeath, respawnSec, winner, spawnPoint, startPoint, target, topText
 //     rows 乗り物に乗っている間も出す試合の状況   hudLines ふだんの右側の表示   score 結果の1行
 const { flags } = FIELDS.war
 
 const createMode = (info) => {
-	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: 1, flagSpawn: false, respawnSec: CFG.respawnSec, rally: false, killGoal: 0 }, info)
-	const { flagIds, bleed, bleedSec, flagSpawn, respawnSec, rally, killGoal } = settings
+	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: 1, outpostSpawn: false, respawnSec: CFG.respawnSec, rally: false, killGoal: 0 }, info)
+	const { flagIds, bleed, bleedSec, outpostSpawn, respawnSec, rally, killGoal } = settings
 	const used = flags.filter((f) => flagIds.includes(f.id))
 	const held = (team) => used.filter((f) => f.owner === team).length
 	// 拠点の持ち主を並べた1行
@@ -1091,8 +1090,7 @@ const createMode = (info) => {
 		},
 		// 前線の復活地点。基地から出すなら null
 		spawnPoint(id) {
-			const { spawn } = profileOf(id)
-			return spawn === "base" ? null : flagSpawn ? flagSpawnPoint(teamOf[id], spawn, used) : outpostSpawnPoint(teamOf[id])
+			return outpostSpawn && profileOf(id).spawn !== "base" ? outpostSpawnPoint(teamOf[id]) : null
 		},
 		startPoint: (id) => baseSpawn(teamOf[id]), // 試合の始まりは、いつも基地から
 		rows: () => [
@@ -1141,21 +1139,6 @@ const gauge = (percent, length) => {
 	return `[${"|".repeat(bars)}${".".repeat(length - bars)}] ${Math.floor(percent)}%`
 }
 const hudLine = (str, color) => styled(str + "\n", color || "#ffffff")
-const flagSpawnPoint = (team, choice, used) => {
-	// 敵が踏み込んでいる拠点には出さない
-	const usable = used.filter((f) => f.owner === team && f.inside[enemyOf(team)].length === 0)
-	if (usable.length === 0) {
-		return null
-	}
-	if (choice !== "auto") {
-		const chosen = usable.find((f) => f.id === choice)
-		return chosen ? openSpot(standAt(pick(chosen.spawns[team]))) : null
-	}
-	const goals = used.filter((f) => f.owner !== team)
-	const gap = (f) => Math.min(...goals.map((g) => flatDistance(f.center, g.center)))
-	const nearest = goals.length > 0 ? usable.reduce((a, b) => (gap(b) < gap(a) ? b : a)) : pick(usable)
-	return openSpot(standAt(pick(nearest.spawns[team])))
-}
 // 置かれたブロックの中に出てしまわないよう、体が入る高さまで上げる
 const openSpot = ([x, y, z]) => {
 	const solid = (h) => api.getBlockSolidity(Math.floor(x), y + h, Math.floor(z))
@@ -1165,7 +1148,7 @@ const openSpot = ([x, y, z]) => {
 	}
 	return [x, y + up, z]
 }
-// 拠点から復活しないモードでは、赤は市街地、青は丘から出る。敵が近くにいれば基地に戻す
+// チームデスマッチの復活地点。赤は市街地、青は丘から出る。敵が近くにいれば基地に戻す
 const outpostSpawnPoint = (team) => {
 	const outpost = flags[team === "red" ? 0 : flags.length - 1]
 	const danger = teamMembers(enemyOf(team)).some((id) => api.isAlive(id) && flatDistance(api.getPosition(id), outpost.center) < 25)
@@ -1307,13 +1290,13 @@ const safestSpot = (team, spots) => {
 const MODES = {
 	conquest: createMode({
 		name: "拠点占領", icon: "fa-solid fa-flag", tickets: CFG.conquest.tickets, flagIds: ["A", "B", "C"],
-		bleed: CFG.conquest.bleedByFlags, bleedSec: CFG.conquest.bleedSec, flagSpawn: true, respawnSec: CFG.conquest.respawnSec, rally: true,
+		bleed: CFG.conquest.bleedByFlags, bleedSec: CFG.conquest.bleedSec, respawnSec: CFG.conquest.respawnSec, rally: true,
 		desc: "敵を倒すか、拠点を持ち続けて相手のチケットを減らす。1つでも持っていれば減り、占領すると味方の復活が早くなる",
 		goal: "敵を倒し、拠点を守り続けて、相手のチケットを0にしよう",
 		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります",
 	}),
 	deathmatch: createMode({
-		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: 0, killGoal: CFG.deathmatchKills,
+		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: 0, killGoal: CFG.deathmatchKills, outpostSpawn: true,
 		desc: `拠点は無し。チーム全体で先に${CFG.deathmatchKills}キルしたほうの勝ち`,
 		goal: `チーム全体で、先に${CFG.deathmatchKills}キルしよう`,
 		guide: `敵を倒すとチームのキル数が増えます。先に${CFG.deathmatchKills}キルで勝ちです`,
@@ -4415,7 +4398,7 @@ const COMMANDS = {
 			chooseSpawn(id, key)
 		} else {
 			api.openShop(id, false, SHOP_SPAWN)
-			say(id, "!spawn auto / base / A / B / C でも選べます")
+			say(id, "!spawn auto / base でも選べます")
 		}
 	},
 	"!vote": (id, now, word) => {
@@ -4453,7 +4436,7 @@ const COMMANDS = {
 		say(id, "!lang 日本語と英語の切替。Bキーのショップでも選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
-		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示")
+		say(id, "飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  G 爆弾  R フレア  V 視点  H 操作ガイドの表示")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
 		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
@@ -4737,7 +4720,7 @@ const TEXTS = {
 
 		// --- 出撃する兵器 ---
 		"ステルス戦闘機": "Stealth Fighter", "対地攻撃機": "Attack Jet", "輸送機": "Transport Plane", "主力戦車": "Main Battle Tank", "軽戦車": "Light Tank", "車": "Car", "戦車": "Tank", "戦闘機": "Fighter Jet",
-		"速い万能機。機銃・ミサイル・爆弾8発。滑走路の近くで選ぶ": "Fast all-rounder with a gun, missiles and 8 bombs. Select it near the runway",
+		"速い万能機。機銃・ミサイル・TNT爆弾40発。滑走路の近くで選ぶ": "Fast all-rounder with a gun, missiles and 40 TNT bombs. Select it near the runway",
 		"遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ": "Slow but tough. Gatling gun, anti-tank missiles and cluster bombs. Select it near the runway",
 		"6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ": "Seats 6. Carries teammates and drops them by glider. Select it near the runway",
 		"2人乗り。頑丈で、120mm主砲と重機関銃を持つ。車両エリアの近くで選ぶ": "Seats 2. Tough, with a 120mm cannon and a heavy machine gun. Select it near the vehicle area",
@@ -4774,7 +4757,7 @@ const TEXTS = {
 		"名札とランキングに出る称号を選びます": "Choose the title shown on your name tag and the leaderboard",
 		"兵器出撃": "Vehicles", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます": "Select one near your runway or vehicle area during a match to deploy in it. A lost jet comes back free after a while, or right away for coins",
 		"出撃地点": "Spawn Point", "復活する場所を選びます": "Choose where you respawn",
-		"自動": "Auto", "前線にいちばん近い、自チームの拠点。無ければ基地": "Your team's point closest to the front line, or your base if there is none",
+		"自動": "Auto", "チームデスマッチと攻防戦では、前線の復活地点。拠点占領では、いつも自陣の基地": "The forward spawn in Team Deathmatch and Assault. Always your base in Conquest",
 		"自陣基地": "Home Base", "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ": "Always spawn at base. Pick this to use jets or tanks",
 
 		// --- モード ---
@@ -4886,13 +4869,13 @@ const TEXTS = {
 
 		// --- 命令の説明 ---
 		"!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵）": "You can also type a number, like !class 1 (1 Assault  2 Engineer  3 Sniper  4 Medic)",
-		"!spawn auto / base / A / B / C でも選べます": "You can also type !spawn auto / base / A / B / C",
+		"!spawn auto / base でも選べます": "You can also type !spawn auto / base",
 		"!vote 1 のように番号でも投票できます（{0}）": "You can also vote by number, like !vote 1 ({0})", "1 {0}  2 {1}  3 {2}": "1 {0}  2 {1}  3 {2}",
 		"!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます": "!chat switches between all chat and team chat. You can also use the chat buttons",
 		"Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます": "Use the shop (B key) or the lobby NPCs for classes, mode votes, titles, spawn points and vehicles",
 		"!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点": "!class   !vote mode   !title   !spawn point",
 		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
-		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view  H controls guide",
+		"飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  G 爆弾  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: flies where you look  W full speed  S slow / stop  A/D strafe  Space up  Shift down / land   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  G bombs  R flares  V view  H controls guide",
 		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
 		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave. Destroyed turrets do not come back",
 		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",

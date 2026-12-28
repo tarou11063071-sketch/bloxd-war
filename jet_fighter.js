@@ -9,7 +9,7 @@
 //          !tank 主力戦車   !tank light 軽戦車
 // 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
-// 共通   : 左クリック 爆弾・主砲  右クリック（長押し） 機銃  G 航空機のミサイル  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
+// 共通   : 左クリック 爆弾・主砲  右クリック（長押し） 機銃  X 航空機のミサイル  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
 // 言語   : !lang で日本語と英語を切り替える。選んだ言語は人ごとに保存される
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
@@ -23,8 +23,9 @@
 const CFG = {
 	language: "ja", // まだ言語を選んでいない人に出す言語（ja 日本語 / en 英語）。MODERN WARFARE があるときは、あちらの CFG.language が優先
 	// --- 操作キー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp、Space など）。下降は、しゃがみキー（Shift）で固定 ---
+	// KeyG は、ゲームがリーダーボードを開くキーなので使わない
 	// missile は航空機のミサイル。gun は、スマホにだけ出す機銃のボタンに付ける名前で、パソコンでは使わない（機銃は右クリック）
-	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", missile: "KeyG", gun: "KeyC", view: "KeyV", exit: "KeyF", help: "KeyH" },
+	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", missile: "KeyX", gun: "KeyJ", view: "KeyV", exit: "KeyF", help: "KeyH" },
 
 	// --- 飛行の手助け ---
 	autoCruise: true, // 離陸後は、何も押さなくても巡航の速さで飛ぶ。false なら、キーを離したときの速さを保つ
@@ -514,7 +515,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 1, mobileSlot: 5,
 			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
-			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック長押し 機銃   G 追尾ミサイル   R フレア   V 視点   F 降りる"],
+			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック長押し 機銃   X 追尾ミサイル   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	attacker: {
@@ -527,7 +528,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 1, mobileSlot: 5,
 			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
-			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック長押し ガトリング砲   G 追尾ミサイル   R フレア   V 視点   F 降りる"],
+			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック長押し ガトリング砲   X 追尾ミサイル   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	transport: {
@@ -4210,9 +4211,9 @@ const TEXTS = {
 		"見ている方向へ自動で飛びます。下を見ても高度は下がりません。W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look and keeps its height when you look down. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
 		"W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります": "W/A/S/D drive relative to where you look. A and D turn that way, S backs up",
 		"ステルス戦闘機に搭乗しました。{0}": "You are flying the Stealth Fighter. {0}",
-		"左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック長押し 機銃   G 追尾ミサイル   R フレア   V 視点   F 降りる": "Left-click bombs (hold; they land on the red ring)   Hold right-click gun   G homing missile   R flares   V view   F exit",
+		"左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック長押し 機銃   X 追尾ミサイル   R フレア   V 視点   F 降りる": "Left-click bombs (hold; they land on the red ring)   Hold right-click gun   X homing missile   R flares   V view   F exit",
 		"対地攻撃機に搭乗しました。{0}": "You are flying the Attack Jet. {0}",
-		"左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック長押し ガトリング砲   G 追尾ミサイル   R フレア   V 視点   F 降りる": "Left-click cluster bombs (they land on the red ring)   Hold right-click gatling gun   G homing missile   R flares   V view   F exit",
+		"左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック長押し ガトリング砲   X 追尾ミサイル   R フレア   V 視点   F 降りる": "Left-click cluster bombs (they land on the red ring)   Hold right-click gatling gun   X homing missile   R flares   V view   F exit",
 		"輸送機の操縦席に乗りました。仲間が乗るのを待ち、W かジャンプキーで離陸します。{0}": "You are piloting the Transport Plane. Wait for teammates to board, then take off with W or jump. {0}",
 		"R フレア   V 視点   F 降りる。着地して止まると、また仲間を乗せられます": "R flares   V view   F exit. Land and stop to pick up teammates again",
 		"輸送機に乗りました。F キーで、いつでも飛び降りてグライダーで滑空できます。V で視点切替": "You boarded the Transport Plane. Press F at any time to jump out and glide. V changes the view",

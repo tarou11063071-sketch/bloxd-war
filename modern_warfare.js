@@ -65,7 +65,7 @@ const CFG = {
 	hqSorties: { red: { tank: 3, lightTank: 3, car: 3, attacker: 2, stealth: 2, transport: 1 }, blue: { tank: 2, lightTank: 2, car: 3, stealth: 2 } },
 
 	// --- 名前の表示 ---
-	nameTagDist: 20, // 頭の上の名前は、この距離（ブロック）より近い人にだけ見える。味方も敵も同じ。0 なら、いつでも見える
+	nameTagDist: 20, // 頭の上の名前は、この距離（ブロック）より近い人にだけ見える。味方の名前は、いつでも見える。0 なら、敵の名前もいつでも見える
 
 	// --- 復活 ---
 	respawnSec: 3, // チームデスマッチ
@@ -515,7 +515,7 @@ const showLabelsTo = (viewer) => {
 	tagViews.delete(viewer)
 }
 
-// 頭の上の名前は、近くの人にだけ見せる。距離の設定は無いので、見る人ごとに、遠い人の名前を空にする
+// 頭の上の名前は、味方と近くの人にだけ見せる。距離の設定は無いので、見る人ごとに、遠い人の名前を空にする
 const tagViews = new Map() // 見る人のID -> { 相手のID -> 名前を見せているか }
 const NO_TAG = { backgroundColor: "rgba(0, 0, 0, 0)", content: [{ str: " " }], subtitle: [], healthbar: { display: "never" } }
 const updateTagRange = () => {
@@ -533,7 +533,8 @@ const updateTagRange = () => {
 			}
 			// 境目で点滅しないよう、消すときは少し遠くまで待つ
 			const gap = Math.hypot(pos[0] - viewer.pos[0], pos[1] - viewer.pos[1], pos[2] - viewer.pos[2])
-			const near = gap <= CFG.nameTagDist + (shown.get(id) ? 2 : 0)
+			const ally = !!teamOf[id] && teamOf[id] === teamOf[viewer.id]
+			const near = ally || gap <= CFG.nameTagDist + (shown.get(id) ? 2 : 0)
 			if (near === shown.get(id)) {
 				continue
 			}

@@ -132,11 +132,11 @@ const CFG = {
 		digDepth: 7, // 地面の下に敷く土と石の厚さ。いちばん下の1段は壊せない
 		clearHeight: 34, // 地面からこの高さまでを、建築の前に空にする。ブロックを置けるのもここまで
 		lobby: { y: 45, half: 13 },
-		// pos 旗の位置、radius 占領できる範囲の半径、spawns その拠点から復活するときの場所
+		// pos 旗の位置、radius 占領できる範囲の半径
 		flags: [
-			{ id: "A", name: "市街地廃墟", pos: [-80, 0, -72], radius: 12, spawns: { red: [[-94, 0, -84], [-94, 0, -60]], blue: [[-66, 0, -84], [-66, 0, -60]] } },
-			{ id: "B", name: "中央司令基地", pos: [0, 0, 62], radius: 12, spawns: { red: [[-24, 0, 71], [-24, 0, 53]], blue: [[24, 0, 53], [24, 0, 71]] } },
-			{ id: "C", name: "丘陵通信基地", pos: [80, 6, -72], radius: 12, spawns: { red: [[66, 6, -69], [66, 6, -75]], blue: [[94, 6, -75], [94, 6, -69]] } },
+			{ id: "A", name: "市街地廃墟", pos: [-80, 0, -72], radius: 12 },
+			{ id: "B", name: "中央司令基地", pos: [0, 0, 62], radius: 12 },
+			{ id: "C", name: "丘陵通信基地", pos: [80, 6, -72], radius: 12 },
 		],
 		flagNpc: [7, 0, 7], // 占領した拠点で物資を売るNPCの位置。旗からのずれ
 		// 赤の基地。青は自動で反対側になる
@@ -333,7 +333,7 @@ const SORTIES = {
 }
 
 const SPAWN_CHOICES = {
-	auto: { name: "自動", icon: "fa-solid fa-location-check", desc: "チームデスマッチと攻防戦では、前線の復活地点。拠点占領では、いつも自陣の基地" },
+	auto: { name: "自動", icon: "fa-solid fa-location-check", desc: "攻防戦では、前線の復活地点。ほかのモードでは、いつも自陣の基地" },
 	base: { name: "自陣基地", icon: "fa-solid fa-house", desc: "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ" },
 }
 
@@ -1045,15 +1045,14 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 //   killGoal           これがあるモードはチケットを使わず、先にこの数だけ倒したチームの勝ち
 //   bleed, bleedSec    持っている拠点の数 -> bleedSec 秒ごとに減らす相手のチケット
 //   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
-//   outpostSpawn       true なら、自陣寄りの前哨地点から復活する。false なら、いつも自陣の基地から復活する
 //   field              使う戦場。どちらのモードも、下の関数を同じ名前で持つ
 //     uses, start, leave, second, advance, onCapture, onKill, onDeath, respawnSec, winner, spawnPoint, frontSpots, startPoint, target, topText
 //     rows 乗り物に乗っている間も出す試合の状況   hudLines ふだんの右側の表示   score 結果の1行
 const { flags } = FIELDS.war
 
 const createMode = (info) => {
-	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: 1, outpostSpawn: false, respawnSec: CFG.respawnSec, rally: false, killGoal: 0 }, info)
-	const { flagIds, bleed, bleedSec, outpostSpawn, respawnSec, rally, killGoal } = settings
+	const settings = Object.assign({ flagIds: [], bleed: {}, bleedSec: 1, respawnSec: CFG.respawnSec, rally: false, killGoal: 0 }, info)
+	const { flagIds, bleed, bleedSec, respawnSec, rally, killGoal } = settings
 	const used = flags.filter((f) => flagIds.includes(f.id))
 	const held = (team) => used.filter((f) => f.owner === team).length
 	// 拠点の持ち主を並べた1行
@@ -1120,11 +1119,9 @@ const createMode = (info) => {
 			}
 			return red === blue ? "draw" : red > blue ? "red" : "blue"
 		},
-		// 前線の復活地点。基地から出すなら null
-		spawnPoint(id) {
-			return outpostSpawn && profileOf(id).spawn !== "base" ? outpostSpawnPoint(teamOf[id]) : null
-		},
-		frontSpots: (team) => (outpostSpawn ? outpostOf(team).spawns[team] : []), // 前線の復活地点
+		// 倒れても、いつも自分のチームの基地から復活する。前線の復活地点は無い
+		spawnPoint: () => null,
+		frontSpots: () => [],
 		startPoint: (id) => baseSpawn(teamOf[id]), // 試合の始まりは、いつも基地から
 		rows: () => [
 			[`${killGoal > 0 ? "キル" : "チケット"}  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
@@ -1181,14 +1178,6 @@ const openSpot = ([x, y, z]) => {
 	}
 	return [x, y + up, z]
 }
-// チームデスマッチの復活地点。赤は市街地、青は丘から出る。敵が近くにいれば基地に戻す
-const outpostOf = (team) => flags[team === "red" ? 0 : flags.length - 1]
-const outpostSpawnPoint = (team) => {
-	const outpost = outpostOf(team)
-	const danger = teamMembers(enemyOf(team)).some((id) => api.isAlive(id) && flatDistance(api.getPosition(id), outpost.center) < 25)
-	return danger ? null : openSpot(standAt(pick(outpost.spawns[team])))
-}
-
 // --- 攻防戦 ---
 // 攻め側（赤）が、3つの拠点を順番に落としていく。守り側（青）はチケットが尽きると復活できない
 const createHqMode = (info) => {
@@ -1332,7 +1321,7 @@ const MODES = {
 		guide: "矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります",
 	}),
 	deathmatch: createMode({
-		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: 0, killGoal: CFG.deathmatchKills, outpostSpawn: true,
+		name: "チームデスマッチ", icon: "fa-solid fa-swords", tickets: 0, killGoal: CFG.deathmatchKills,
 		desc: `拠点は無し。チーム全体で先に${CFG.deathmatchKills}キルしたほうの勝ち`,
 		goal: `チーム全体で、先に${CFG.deathmatchKills}キルしよう`,
 		guide: `敵を倒すとチームのキル数が増えます。先に${CFG.deathmatchKills}キルで勝ちです`,
@@ -4820,7 +4809,7 @@ const TEXTS = {
 		"名札とランキングに出る称号を選びます": "Choose the title shown on your name tag and the leaderboard",
 		"兵器出撃": "Vehicles", "試合中に選ぶと、すぐ乗って出撃します。自陣の基地ならどこからでも選べます。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます": "Select one during a match to deploy in it right away. Works anywhere in your base. A lost jet comes back free after a while, or right away for coins",
 		"出撃地点": "Spawn Point", "復活する場所を選びます": "Choose where you respawn",
-		"自動": "Auto", "チームデスマッチと攻防戦では、前線の復活地点。拠点占領では、いつも自陣の基地": "The forward spawn in Team Deathmatch and Assault. Always your base in Conquest",
+		"自動": "Auto", "攻防戦では、前線の復活地点。ほかのモードでは、いつも自陣の基地": "The forward spawn in Assault. Always your base in other modes",
 		"自陣基地": "Home Base", "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ": "Always spawn at base. Pick this to use jets or tanks",
 
 		// --- モード ---

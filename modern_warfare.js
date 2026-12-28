@@ -1109,7 +1109,7 @@ const createMode = (info) => {
 		})
 	}
 	const clear = () => {
-		flags.forEach((f) => Object.assign(f, { progress: 0, charge: 0, owner: null, inside: { red: [], blue: [] } }))
+		flags.forEach((f) => Object.assign(f, { progress: 0, charge: 0, owner: null, holder: null, inside: { red: [], blue: [] } }))
 		match.rallyUntil = { red: 0, blue: 0 }
 	}
 	return {
@@ -1455,7 +1455,7 @@ const advanceFlag = (flag, sec) => {
 		updateOwner(flag)
 	}
 }
-// ゲージに合わせて、拠点の持ち主を変える
+// ゲージに合わせて、拠点の持ち主を変える。100%のチームだけが持ち主で、1%でも減ったら中立に戻る
 const updateOwner = (flag) => {
 	const { inside } = flag
 	const before = flag.owner
@@ -1463,7 +1463,7 @@ const updateOwner = (flag) => {
 		flag.owner = "red"
 	} else if (flag.progress <= -100) {
 		flag.owner = "blue"
-	} else if (before && flag.progress * TEAMS[before].side <= 0) {
+	} else {
 		flag.owner = null
 	}
 	if (flag.owner === before) {
@@ -1475,6 +1475,12 @@ const updateOwner = (flag) => {
 		return
 	}
 	const team = TEAMS[flag.owner]
+	// 減ったゲージを同じチームが100%に戻したときは、占領の報酬を出さない
+	if (flag.holder === flag.owner) {
+		announce(`${team.name}が拠点${flag.id}を守りきった！`, team.color, "trumpetFlare")
+		return
+	}
+	flag.holder = flag.owner
 	announce(`${team.name}が拠点${flag.id}を占領した！`, team.color, "trumpetFlare")
 	mode.onCapture(flag.owner, api.now())
 	for (const id of inside[flag.owner].filter((other) => api.playerIsInGame(other))) {
@@ -2296,8 +2302,8 @@ const createSortieDesk = ({ group, label, unit, settings }) => {
 // 攻防戦で、そのチームがいま使える前線の車両エリア。無ければ null
 const yardOf = (team) => (mode.yard && mode.yard(team)) || null
 // 出撃できる場所か。自陣の基地ならどこでもよい。前線では、復活する場所か前線のNPCの近くに限る
-const canSortieHere = (id, team) => {
-	const pos = api.getPosition(id)
+const canSortieHere = (id, team) => isAtDepot(team, api.getPosition(id))
+const isAtDepot = (team, pos) => {
 	const yard = yardOf(team)
 	return inBase(team, pos) || [...mode.frontSpots(team), ...(yard ? [yard.npc] : [])].some((spot) => flatDistance(standAt(spot), pos) <= CFG.sortieRange)
 }
@@ -2525,6 +2531,8 @@ globalThis.launchWarSortie = (id, key) => {
 	return handled
 }
 globalThis.onWarJetLost = (id, destroyed, group) => deskOf(group).lost(id, destroyed)
+// その場所で、チームの兵器に燃料と弾を補給できるか。試合中でなければ null
+globalThis.canWarResupply = (team, pos) => (playing() && team ? isAtDepot(team, pos) : null)
 globalThis.onWarVehicleDestroyed = (attacker) => {
 	if (playing() && teamOf[attacker]) {
 		addStats(attacker, { vehicles: 1, coins: CFG.coins.vehicle })
@@ -4913,7 +4921,7 @@ const TEXTS = {
 		"キル  赤 {0#} 対 青 {1#}": "Kills  Red {0} vs Blue {1}", "チケット  赤 {0#} 対 青 {1#}": "Tickets  Red {0} vs Blue {1}",
 		"チームのキル 赤 {0#} 対 青 {1#}": "Team kills: Red {0} vs Blue {1}", "残りチケット 赤 {0#} 対 青 {1#}": "Tickets left: Red {0} vs Blue {1}",
 		"青 {0#}": "Blue {0}", "ラリー中  残り{0#}秒": "Rally  {0}s left",
-		"拠点{0}が中立になった！": "Point {0} is now neutral!",
+		"{0}が拠点{1}を守りきった！": "{0} held point {1}!", "拠点{0}が中立になった！": "Point {0} is now neutral!",
 		"{0}が拠点{1}を占領した！": "{0} captured Point {1}!",
 		"拠点{0}の占領に貢献しました。コイン +{1#}": "You helped capture Point {0}. Coins +{1}",
 

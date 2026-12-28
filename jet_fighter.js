@@ -61,6 +61,7 @@ const CFG = {
 	gunRange: 120,
 	gunHitRadius: 1.8, // 当たり判定の甘さ（ブロック）
 	gunSpread: 0.008,
+	gunLoad: 300, // 積める弾の数（1秒に10発）
 
 	// --- ミサイル ---
 	missileDamage: 70, // 爆心のダメージ。端に向かって減衰する
@@ -69,6 +70,7 @@ const CFG = {
 	missileSpeed: 55,
 	missileLifeMs: 4000,
 	missileCooldownMs: 5000,
+	missileLoad: 4, // 積める数
 	missileBreakBlocks: false, // true で着弾点のブロックを破壊する（MODERN WARFARE の戦場では、あちらの CFG.blocks.blastBreaks が優先）
 	missileBreakRadius: 2.5,
 	protectedWords: ["Bedrock", "Chest", "Board", "Code", "Unloaded"], // 名前にこれを含むブロックは、どの爆発でも壊さない
@@ -80,12 +82,15 @@ const CFG = {
 	bombKnockback: 14,
 	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
 	bombLoad: 40, // 積める数
-	bombRearmSec: 4, // 地面の近くで止まっているとき、空から満タンまで補給するのにかかる秒数
-	bombAirRearmSec: 20, // 飛んでいる間の補給にかかる秒数。落としていない間に進む
 	bombCooldownMs: 100, // 長押しでこの間隔ごとに連続投下
 	bombBreakBlocks: false, // true で着弾点のブロックを破壊する（戦場では同上）
 	bombBreakRadius: 3,
 	bombSight: true, // 爆弾が残っている間、落ちる場所に赤い輪を出す
+
+	// --- 燃料と補給 ---
+	// 燃料と弾は、自陣にいる間だけ回復する。MODERN WARFARE が無いときは、地上で止まっている間に回復する
+	fuelSec: 120, // 満タンの燃料で飛べる秒数。全速では2倍、止まって浮いている間は半分の速さで減る
+	resupplySec: 10, // 空から満タンまで補給するのにかかる秒数
 
 	// --- 爆発と遮へい物 ---
 	coverDamageMult: 0.1, // 爆発との間がブロックで完全にふさがれている人へのダメージの倍率。防空壕や塹壕で身を守れる
@@ -113,12 +118,15 @@ const CFG = {
 		gunRange: 130,
 		gunHitRadius: 1.8,
 		gunSpread: 0.018,
+		gunLoad: 600,
 		missileDamage: 60, // 対戦車ミサイル
 		missileTankMult: 3,
 		missileRadius: 4,
 		missileKnockback: 10,
 		missileSpeed: 70,
 		missileCooldownMs: 4500,
+		missileLoad: 6,
+		fuelSec: 150,
 		clusterLoad: 10, // クラスター爆弾を積める数
 		clusterCooldownMs: 400,
 		clusterCount: 9, // 1発から散らばる子爆弾の数
@@ -130,7 +138,7 @@ const CFG = {
 	},
 
 	// --- 輸送機（!jet transport / !transport） ---
-	transport: { hp: 600, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
+	transport: { fuelSec: 180, hp: 600, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
 
 	// --- 主力戦車（!tank） ---
 	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
@@ -153,12 +161,15 @@ const CFG = {
 		cannonGravity: 9,
 		cannonRange: 160,
 		cannonCooldownMs: 2800,
+		cannonLoad: 15, // 積める砲弾の数
 		coaxDamage: 7, // 同軸機銃
 		coaxIntervalMs: 100,
 		coaxRange: 90,
+		coaxLoad: 400,
 		mgDamage: 9, // 2番席の12.7mm重機関銃
 		mgIntervalMs: 100,
 		mgRange: 140,
+		mgLoad: 400,
 		smokeMs: 5000, // スモークでダメージを減らす時間
 		smokeCooldownMs: 12000,
 		smokeDamageMult: 0.25,
@@ -189,6 +200,8 @@ const CFG = {
 		cannonGravity: 9,
 		cannonRange: 150,
 		cannonCooldownMs: 1400,
+		cannonLoad: 20,
+		coaxLoad: 400,
 	},
 
 	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる。壊されると、その拠点では復活しない） ---
@@ -298,7 +311,7 @@ const WEAPONS = {
 	bomb: {
 		label: "TNT爆弾", block: CFG.bombBlock, size: [1.1, 1.1, 1.1], color: [200, 50, 40], lifeMs: 10000, blast: 1.6,
 		damage: CFG.bombDamage, radius: CFG.bombRadius, knockback: CFG.bombKnockback, gravity: CFG.bombGravity,
-		load: CFG.bombLoad, cooldownMs: CFG.bombCooldownMs, breakBlocks: CFG.bombBreakBlocks, breakRadius: CFG.bombBreakRadius,
+		cooldownMs: CFG.bombCooldownMs, breakBlocks: CFG.bombBreakBlocks, breakRadius: CFG.bombBreakRadius,
 	},
 	antiTank: {
 		label: "対戦車ミサイル", lifeMs: 4000, blast: 1.2, damage: CFG.attacker.missileDamage, tankMult: CFG.attacker.missileTankMult,
@@ -307,7 +320,7 @@ const WEAPONS = {
 	},
 	cluster: {
 		label: "クラスター爆弾", block: CFG.bombBlock, size: [1.3, 1.3, 1.3], color: [200, 50, 40], lifeMs: 10000, gravity: CFG.bombGravity, ...BOMBLET, blast: 1,
-		load: CFG.attacker.clusterLoad, cooldownMs: CFG.attacker.clusterCooldownMs, scatter: BOMBLET,
+		cooldownMs: CFG.attacker.clusterCooldownMs, scatter: BOMBLET,
 	},
 	shell: tankShell(CFG.tank),
 	lightShell: tankShell(CFG.lightTank),
@@ -471,6 +484,7 @@ const createTrack = (length, width) => ({
 //   parkedY    駐機中の、地面から中心までの高さ     core  爆発や煙の中心
 //   hit        当たり判定の箱 { at 中心, half 半分の長さ }     exits  地上で降りる場所の候補
 //   flare      ダメージを軽減する装備     waitForCrew  乗っても、操縦士が加速するまで離陸しない
+//   stock      積める燃料（秒）と弾の数。書いていない物は無制限
 //   ground     地上の兵器     track  接地点     drive  走りの設定     crushes  土のうや木を踏みつぶす
 //   fixed  動かない砲台     mountAt  砲塔や砲身が回る中心     cannon  単発の砲
 const AIR_FLARE = { label: "フレア", durationMs: CFG.flareDurationMs, cooldownMs: CFG.flareCooldownMs, mult: CFG.flareDamageMult }
@@ -489,6 +503,7 @@ const PASSENGER_SEATS = [[0.6, 0.35, 1.7], [-0.6, 0.35, 0.9], [0.6, 0.35, -0.4],
 const TYPES = {
 	stealth: {
 		name: "ステルス戦闘機", noun: "戦闘機", command: "!jet", group: "jet", scale: CFG.jetScale, hp: CFG.jetHp, modes: airModes(CFG),
+		stock: { fuel: CFG.fuelSec, gun: CFG.gunLoad, missile: CFG.missileLoad, bomb: CFG.bombLoad },
 		parts: STEALTH_PARTS, parkedY: 0.6, core: [0, 0, 0], hit: [{ at: [0, 0, 0], half: [2.9, 0.9, 4.4] }], blastInset: 2,
 		glow: { part: 9, colors: [null, [64, 30, 18], [255, 84, 16]] }, // 噴射口の色。modes と同じ並び
 		exhausts: [[0.62, 0, -3.8], [-0.62, 0, -3.8]], wingtips: [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]], tailAt: [0, 0.1, -4],
@@ -501,6 +516,7 @@ const TYPES = {
 	},
 	attacker: {
 		name: "対地攻撃機", noun: "対地攻撃機", command: "!jet attacker", group: "jet", scale: CFG.attacker.scale, hp: CFG.attacker.hp, modes: airModes(CFG.attacker),
+		stock: { fuel: CFG.attacker.fuelSec, gun: CFG.attacker.gunLoad, missile: CFG.attacker.missileLoad, bomb: CFG.attacker.clusterLoad },
 		parts: ATTACKER_PARTS, parkedY: 0.62, core: [0, 0, 0],
 		hit: [{ at: [0, 0.3, 0], half: [1.4, 0.9, 4.2] }, { at: [0, -0.2, 0.3], half: [4.7, 0.4, 1] }, { at: [0, 0.4, -3.5], half: [2, 0.9, 0.8] }],
 		exhausts: [[0.92, 0.72, -2.9], [-0.92, 0.72, -2.9]], wingtips: [[4.7, -0.2, -0.4], [-4.7, -0.2, -0.4]], tailAt: [0, 0.6, -3],
@@ -513,6 +529,7 @@ const TYPES = {
 	},
 	transport: {
 		name: "輸送機", noun: "輸送機", command: "!transport", group: "transport", scale: CFG.transport.scale, hp: CFG.transport.hp, modes: airModes(CFG.transport),
+		stock: { fuel: CFG.transport.fuelSec },
 		parts: TRANSPORT_PARTS, parkedY: 1.3, core: [0, 0, 0], waitForCrew: true,
 		hit: [{ at: [0, 0, -0.9], half: [1.4, 1.4, 7.2] }, { at: [0, 1.2, 1.1], half: [7.3, 0.6, 1.4] }, { at: [0, 2.2, -7.1], half: [2.9, 1.8, 1.1] }],
 		exhausts: [], wingtips: [[7.2, 1.4, 0], [-7.2, 1.4, 0]], props: [2.9, -2.9, 5.2, -5.2].map((x) => [x, 1.02, 2.95]), tailAt: [0, 0.8, -8],
@@ -530,6 +547,7 @@ const TYPES = {
 	},
 	tank: {
 		name: "主力戦車", noun: "戦車", command: "!tank", group: "tank", ground: true, scale: 1, hp: CFG.tank.hp, bulletMult: CFG.tank.bulletDamageMult,
+		stock: { cannon: CFG.tank.cannonLoad, gun: CFG.tank.coaxLoad, mg: CFG.tank.mgLoad },
 		drive: CFG.tank, track: createTrack(5.9, 3.3), crushes: true,
 		parts: TANK_PARTS, mountAt: TANK_MOUNTS, parkedY: 0, core: [0, 1.1, 0], cannon: { shell: WEAPONS.shell, muzzle: [0, 0, 5.7] },
 		hit: [{ at: [0, 0.8, 0.1], half: [1.85, 0.85, 3.4] }, { at: [0, 1.95, -0.3], half: [1.35, 0.75, 1.7] }],
@@ -543,13 +561,14 @@ const TYPES = {
 			},
 			{
 				role: "車長兼副砲手", seat: [-0.6, 1.39, -0.55], mount: "turret", exposed: true, tools: COMMANDER_TOOLS, views: CFG.tank.views, viewSet: "tank", leftAct: "gun", firstSlot: 0,
-				gun: GUNS.heavy, muzzles: [[0, 0.02, 1.9]], gunMount: "mg",
+				gun: GUNS.heavy, ammo: "mg", muzzles: [[0, 0.02, 1.9]], gunMount: "mg",
 				guide: ["戦車の車長席に乗りました。クリック長押しで、見ている方向へ重機関銃を撃てます。V 視点   F 降りる"],
 			},
 		],
 	},
 	lightTank: {
 		name: "軽戦車", noun: "軽戦車", command: "!tank light", group: "tank", ground: true, scale: 1, hp: CFG.lightTank.hp, bulletMult: CFG.lightTank.bulletDamageMult,
+		stock: { cannon: CFG.lightTank.cannonLoad, gun: CFG.lightTank.coaxLoad },
 		drive: CFG.lightTank, track: createTrack(4.7, 2.7), crushes: true,
 		parts: LIGHT_TANK_PARTS, mountAt: LIGHT_TANK_MOUNTS, parkedY: 0, core: [0, 1, 0], cannon: { shell: WEAPONS.lightShell, muzzle: [0, 0, 4] },
 		hit: [{ at: [0, 0.7, 0.1], half: [1.55, 0.75, 2.7] }, { at: [0, 1.7, -0.4], half: [1, 0.65, 1.3] }],
@@ -1281,6 +1300,13 @@ const summon = (pid, typeId, now, pad) => {
 	say(pid, `${noun}を召喚しました。機体を右クリック、または近くでもう一度 ${type.command} で搭乗`)
 }
 // 無人の機体を1つ置く。メッシュの上限で部品がそろわなければ、作った分を消して null を返す
+const TAG_COLORS = { red: "rgba(150, 30, 30, 0.75)", blue: "rgba(30, 70, 160, 0.75)" }
+// 真ん中あたりにある、いちばん高い部品。動く砲身と機銃は選ばない
+const highestPart = (type) => {
+	const heights = type.parts.map(({ pos, size, mount }) =>
+		(mount === "gun" || mount === "mg" || Math.abs(pos[0]) > 1 || Math.abs(pos[2]) > 2.5 ? -Infinity : pos[1] + (mount ? type.mountAt[mount][1] : 0) + size[1] / 2))
+	return heights.indexOf(Math.max(...heights))
+}
 const createVehicle = (type, { owner, team, center, yaw, tops, parkedUntil }) => {
 	const jet = {
 		type,
@@ -1290,7 +1316,12 @@ const createVehicle = (type, { owner, team, center, yaw, tops, parkedUntil }) =>
 		pilot: null, // 操縦席にいる人のID
 		state: "parked",
 		hp: type.hp,
-		bombs: type.bomb ? type.bomb.load : 0,
+		stock: { ...type.stock },
+		tagPart: highestPart(type), // 名札を付ける部品
+		tagId: null,
+		tagTexts: new Map(), // 見る人のID -> いま見せている名札
+		supplying: false, // 補給しているところか
+		fuelNotice: 0, // 燃料の知らせをどこまで出したか（1 残り少ない、2 燃料切れ）
 		center,
 		lead: [0, 0, 0],
 		vel: [0, 0, 0],
@@ -1417,6 +1448,9 @@ const boardJet = (pid, jet, now) => {
 	showJetTo(m, !isCockpit(m))
 	showBody(m, false)
 	crew.guide.forEach((line) => say(pid, line))
+	if (type.stock && (index === 0 || crew.gun)) {
+		say(pid, `${type.ground ? "弾" : crew.gun ? "燃料と弾" : "燃料"}には限りがあります。${isWarOn(jet) ? "自陣に" : "地上で止まって"}${CFG.resupplySec}秒ほどいると、満タンになります`)
+	}
 	for (const other of crewOf(jet)) {
 		if (other !== m) {
 			say(other.pid, `${api.getEntityName(pid)} が乗りました（${crewOf(jet).length}/${total}）`)
@@ -1480,7 +1514,6 @@ const startFlying = (jet, now) => {
 		blockedTicks: 0,
 		missileReadyAt: 0,
 		bombReadyAt: 0,
-		rearmAt: 0,
 		flareReadyAt: 0,
 		flareUntil: 0,
 		missileSide: 1,
@@ -1898,6 +1931,55 @@ const aimPoint = (m, range, radius, exact) => {
 	const wall = exact ? blockDistance(start, dir, target ? target.dist : range) : -1
 	return add(start, dir, wall >= 0 ? Math.max(wall, 2) : target ? Math.max(target.dist, 6) : range)
 }
+// --- 燃料と弾 ---
+const isWarOn = (jet) => typeof askWar("canWarResupply", jet.team, jet.center) === "boolean"
+const isOut = (jet, key) => jet.stock[key] !== undefined && jet.stock[key] < 1
+const useOne = (jet, key) => {
+	if (jet.stock[key] !== undefined) {
+		jet.stock[key]--
+	}
+}
+const isOutOfFuel = (jet) => jet.stock.fuel !== undefined && jet.stock.fuel <= 0
+const sayOut = (m, label, now) => {
+	if (now >= (m.outNoticeAt || 0)) {
+		m.outNoticeAt = now + 3000
+		say(m.pid, `${label}の弾が切れました。${isWarOn(m.jet) ? "自陣に戻る" : "地上で止まる"}と補給されます`, "#ffcf6b")
+	}
+}
+const gunName = (crew) => crew.tools.find((tool) => tool.act === "gun").name
+// 自陣にいる間は、燃料と弾を少しずつ満タンまで戻す
+const SUPPLY_TICKS = 5
+const resupply = (jet, now, dt) => {
+	const full = jet.type.stock
+	if (!full || jet.state === "wreck" || tickCount % SUPPLY_TICKS !== 0) {
+		return
+	}
+	const pilot = jet.pilot
+	const flying = !jet.type.ground && jet.state === "active" && !jet.hold && isAirborne(jet)
+	const war = askWar("canWarResupply", jet.team, jet.center)
+	const atDepot = typeof war === "boolean" ? war : jet.speed < 1 && (!flying || blockDistance(jet.center, [0, -1, 0], 4) >= 0)
+	const lacking = Object.keys(full).filter((key) => jet.stock[key] < full[key])
+	if (atDepot) {
+		lacking.forEach((key) => (jet.stock[key] = Math.min(full[key], jet.stock[key] + (full[key] * dt * SUPPLY_TICKS) / CFG.resupplySec)))
+		if (jet.supplying && lacking.length === 0) {
+			crewOf(jet).forEach((m) => say(m.pid, "補給が終わりました", "#8fe388"))
+		}
+	} else if (flying) {
+		const { modes } = jet.type
+		const burn = jet.speed < 1 ? 0.5 : jet.speed > (modes[1].speed + modes[2].speed) / 2 ? 2 : 1
+		jet.stock.fuel = Math.max(0, jet.stock.fuel - burn * dt * SUPPLY_TICKS)
+	}
+	jet.supplying = atDepot && lacking.length > 0
+	if (full.fuel) {
+		const level = jet.stock.fuel <= 0 ? 2 : jet.stock.fuel < full.fuel * 0.25 ? 1 : 0
+		if (level > jet.fuelNotice && pilot && !atDepot) {
+			say(pilot, level === 2 ? "燃料が切れました。ゆっくり降下します" : "燃料が残り少なくなりました。自陣に戻って補給してください", "#ff8f8f")
+			safe(() => api.playSound(pilot, "beep", 0.5, 1.2))
+		}
+		jet.fuelNotice = level
+	}
+}
+
 // 画面中央が指している地点へ、銃口から弾道を合わせる
 const aimFrom = (m, muzzle, { range, hitRadius, exact }) => norm(sub(aimPoint(m, range, hitRadius, exact), muzzle), m.jet.forward)
 
@@ -1914,6 +1996,12 @@ const tickGun = (m, now) => {
 const fireGun = (m, now) => {
 	const { jet, pid, crew } = m
 	const { gun, muzzles, gunMount } = crew
+	const ammo = crew.ammo || "gun"
+	if (isOut(jet, ammo)) {
+		sayOut(m, gunName(crew), now)
+		return
+	}
+	useOne(jet, ammo)
 	m.barrel = (m.barrel + 1) % muzzles.length
 	const muzzle = pointOn(jet, muzzles[m.barrel], gunMount)
 	const dir = jitter(limitElevation(jet, aimFrom(m, muzzle, gun)), gun.spread)
@@ -2037,6 +2125,10 @@ const homeIn = (shot, now, dt) => {
 const fireMissile = (m, now) => {
 	const { jet, pid } = m
 	const { missile, missileAt } = jet.type
+	if (isOut(jet, "missile")) {
+		sayOut(m, missile.label, now)
+		return
+	}
 	if (now < jet.missileReadyAt) {
 		say(pid, `${missile.label}再装填中 残り ${secondsLeft(jet.missileReadyAt, now)}`, "#ffcf6b")
 		return
@@ -2047,6 +2139,7 @@ const fireMissile = (m, now) => {
 	const aim = aimFrom(m, muzzle, { range: CFG.gunRange, hitRadius: CFG.gunHitRadius, exact: !missile.size })
 	const shot = launch(m, missile, muzzle, aim.map((v) => v * speed), now)
 	if (shot) {
+		useOne(jet, "missile")
 		shot.goal = lockTarget(m)
 		jet.missileReadyAt = now + missile.cooldownMs
 		sound("cannonFire2", 0.7, 1.4, shot.pos, 100)
@@ -2058,6 +2151,10 @@ const fireMissile = (m, now) => {
 const fireCannon = (m, held, now) => {
 	const { jet, pid } = m
 	const { shell, muzzle: tip } = jet.type.cannon
+	if (isOut(jet, "cannon")) {
+		sayOut(m, shell.label, now)
+		return
+	}
 	if (now < jet.cannonReadyAt) {
 		if (!held) {
 			say(pid, `${shell.label}を装填中 残り ${secondsLeft(jet.cannonReadyAt, now)}`, "#ffcf6b")
@@ -2081,6 +2178,7 @@ const fireCannon = (m, held, now) => {
 	if (!shot) {
 		return
 	}
+	useOne(jet, "cannon")
 	jet.cannonReadyAt = now + shell.cooldownMs
 	jet.recoil = 0.9
 	sound("cannonFire1", 1, 0.5, muzzle, 160)
@@ -2098,13 +2196,10 @@ const fireCannon = (m, held, now) => {
 
 // 爆弾は機体の速度を引き継いで放物線で落ちる。待ち時間の間は何もしないので、長押しで連続投下になる
 const dropBomb = (m, held, now) => {
-	const { jet, pid } = m
+	const { jet } = m
 	const { bomb, bombAt } = jet.type
-	const empty = `${bomb.label}を使い切りました。少しずつ補給されます。地面の近くで止まると早くなります`
-	if (jet.bombs <= 0) {
-		if (!held) {
-			say(pid, empty, "#ffcf6b")
-		}
+	if (isOut(jet, "bomb")) {
+		sayOut(m, bomb.label, now)
 		return
 	}
 	if (now < jet.bombReadyAt) {
@@ -2114,32 +2209,13 @@ const dropBomb = (m, held, now) => {
 	const from = pointOn(jet, bombAt)
 	const shot = launch(m, bomb, from, bombVelocity(m, from), now)
 	if (shot) {
-		jet.bombs--
-		jet.rearmAt = now
+		useOne(jet, "bomb")
 		sound("carDoorOpen", 0.6, 0.8, shot.pos, 50)
-		if (jet.bombs === 0) {
-			say(pid, empty, "#ffcf6b")
-		}
 	} else {
 		jet.bombReadyAt = now + 1000 // 上限の知らせを何度も出さない
 	}
 }
-// 地面の近くで停止している間だけ、1発ずつ積み直す
-const rearmBombs = (jet, now) => {
-	const { bomb } = jet.type
-	if (!bomb || jet.bombs >= bomb.load) {
-		return
-	}
-	const landed = jet.speed < 1 && blockDistance(jet.center, [0, -1, 0], 4) >= 0
-	if (now - jet.rearmAt < ((landed ? CFG.bombRearmSec : CFG.bombAirRearmSec) * 1000) / bomb.load) {
-		return
-	}
-	jet.rearmAt = now
-	jet.bombs++
-	if (landed) {
-		safe(() => api.playSound(jet.pilot, "carDoorClose", 0.3, 0.8))
-	}
-}
+
 // dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
 const fallMove = (vel, gravity, dt) => [vel[0] * dt, vel[1] * dt - (gravity * dt * dt) / 2, vel[2] * dt]
 // 爆弾の最初の速さ。照準の指す地面（近くに敵がいれば、その敵）へ届くように決める。空を見ているときは、機体の勢いのまま落とす
@@ -2700,15 +2776,16 @@ const steerJet = (jet, m, now, dt) => {
 	const { modes } = jet.type
 	const top = modes[2].speed
 	// 下降したまま地面の近くまで来たら、着陸するために止まる
-	const landing = jet.height < 4 && !m.keys.has("forward") && api.isPlayerCrouching(m.pid)
+	const dry = isOutOfFuel(jet)
+	const landing = jet.height < 4 && (dry || (!m.keys.has("forward") && api.isPlayerCrouching(m.pid)))
 	const slower = m.keys.has("back") || landing
-	const faster = !slower && m.keys.has("forward")
+	const faster = !slower && !dry && m.keys.has("forward")
 	if (CFG.autoCruise && !jet.cruising && now >= jet.takeoffUntil) {
 		jet.cruising = true
 		jet.throttle = Math.max(jet.throttle, modes[1].speed)
 	}
 	jet.braking = slower
-	const target = slower ? 0 : faster ? top : jet.throttle
+	const target = slower ? 0 : faster ? top : dry ? Math.min(jet.throttle, modes[1].speed * 0.6) : jet.throttle
 	const change = (target - jet.speed) * (target < jet.speed ? CFG.brake : CFG.accel)
 	jet.speed += clamp(change, -CFG.spoolDown * dt, CFG.spoolUp * dt)
 	if (Math.abs(target - jet.speed) < 0.3) {
@@ -2723,7 +2800,7 @@ const steerJet = (jet, m, now, dt) => {
 		setMode(jet, mode, now, jet.throttle)
 	}
 	const side = (m.keys.has("right") ? 1 : 0) - (m.keys.has("left") ? 1 : 0)
-	const climb = (m.keys.has("up") ? 1 : 0) - (api.isPlayerCrouching(m.pid) ? 1 : 0)
+	const climb = (m.keys.has("up") && !dry ? 1 : 0) - (api.isPlayerCrouching(m.pid) ? 1 : 0)
 	jet.side += (side * CFG.sideSpeed - jet.side) * 0.25
 	jet.climb += (climb * CFG.climbSpeed - jet.climb) * 0.3
 }
@@ -2749,13 +2826,13 @@ const avoidTerrain = (jet, m, seen, want, now) => {
 	const gaps = [belly, at[1] + 1.5].map((y) => blockDistance([at[0], y, at[2]], ahead, reach)).filter((gap) => gap >= 0)
 	if (gaps.length > 0) {
 		const gap = Math.min(...gaps)
-		climb = 18
+		climb = isOutOfFuel(jet) ? climb : 18
 		const slow = clamp((gap - 5) / (speed * 0.7), 0.1, 1)
 		want[0] *= slow
 		want[2] *= slow
 	}
 	// 少し先の足元。下降のキーを押している間は、着陸や低空飛行のために降りさせる
-	if (!api.isPlayerCrouching(m.pid)) {
+	if (!api.isPlayerCrouching(m.pid) && !isOutOfFuel(jet)) {
 		for (const time of [0.15, 0.5, 0.9]) {
 			const spot = [at[0] + want[0] * time, at[1] + 2, at[2] + want[2] * time]
 			const drop = blockDistance(spot, [0, -1, 0], CFG.avoidHeight + 24)
@@ -2808,6 +2885,8 @@ const tickFlight = (jet, now, dt) => {
 		want[1] = Math.max(want[1], TAKEOFF_SPEED)
 	} else if (now < jet.recoverUntil) {
 		want[1] = Math.max(want[1], CFG.climbSpeed)
+	} else if (isOutOfFuel(jet)) {
+		want[1] = Math.min(want[1], -4) // 滑空しながら降りる
 	}
 	avoidTerrain(jet, m, seen, want, now)
 	if (seen[1] > CFG.maxAltitude) {
@@ -2837,8 +2916,7 @@ const tickFlight = (jet, now, dt) => {
 		dropBomb(m, true, now)
 	}
 	flightEffects(jet, now)
-	rearmBombs(jet, now)
-	if (CFG.bombSight && tickCount % 4 === 0 && jet.type.bomb && jet.bombs > 0 && isAirborne(jet)) {
+	if (CFG.bombSight && tickCount % 4 === 0 && jet.type.bomb && !isOut(jet, "bomb") && isAirborne(jet)) {
 		drawBombSight(m)
 	}
 	if (tickCount % 5 === 0) {
@@ -3338,6 +3416,10 @@ const removeTurrets = () => {
 const GOOD = "#8fe388"
 const WARN = "#ffb36b"
 const readyRow = (label, readyAt, now) => [`${label}  ${now >= readyAt ? "READY" : secondsLeft(readyAt, now)}`, now >= readyAt ? GOOD : WARN]
+const loadRow = (jet, key, label) => [`${label}  残り ${Math.floor(jet.stock[key])} / ${jet.type.stock[key]}`, isOut(jet, key) ? "#ff7b7b" : GOOD]
+// 残りの数と、次に撃てるまでの時間を1行にまとめる
+const shotRow = (jet, key, label, readyAt, now) =>
+	(isOut(jet, key) ? [`${label}  弾切れ`, "#ff7b7b"] : readyRow(`${label} ${Math.floor(jet.stock[key])}/${jet.type.stock[key]}`, readyAt, now))
 const crewRow = (jet, label) => [`${label}  ${crewOf(jet).length}/${jet.crew.length}人`, "#ffffff"]
 const flareRow = (jet, now) => {
 	const [text, color] = readyRow(jet.type.flare.label + "CT", jet.flareReadyAt, now)
@@ -3357,15 +3439,23 @@ const airRows = (m, now) => {
 		rows.push(crewRow(jet, "搭乗人数"))
 	}
 	if (index === 0) {
+		const fuel = jet.stock.fuel / jet.type.stock.fuel
+		rows.push([`燃料  ${Math.ceil(fuel * 100)}%`, fuel > 0.5 ? GOOD : fuel > 0.25 ? "#ffd86b" : "#ff7b7b"])
+		if (jet.supplying) {
+			rows.push(["補給中", GOOD])
+		}
+		if (jet.type.stock.gun) {
+			rows.push(loadRow(jet, "gun", gunName(m.crew)))
+		}
 		const locked = missile ? lockTarget(m) : null
 		if (locked) {
 			rows.push([`ロックオン  ${locked.type.noun}`, "#ff9a4d"])
 		}
 		if (missile) {
-			rows.push(readyRow(missile.label + "CT", jet.missileReadyAt, now))
+			rows.push(shotRow(jet, "missile", missile.label, jet.missileReadyAt, now))
 		}
 		if (bomb) {
-			rows.push([`${bomb.label}  残り ${jet.bombs} / ${bomb.load}`, jet.bombs > 0 ? GOOD : "#ff7b7b"])
+			rows.push(loadRow(jet, "bomb", bomb.label))
 		}
 		rows.push(flareRow(jet, now))
 	}
@@ -3384,9 +3474,15 @@ const tankRows = (m, now) => {
 	const { drive, cannon } = jet.type
 	const state = jet.braking ? "  ブレーキ" : jet.crew[0] && jet.crew[0].auto ? "  自動前進" : ""
 	const rows = [[`速度  ${Math.abs(jet.speed).toFixed(0)} / ${drive.maxSpeed}${state}`, "#ffffff"], crewRow(jet, "乗員")]
-	rows.push(index === 0
-		? readyRow(cannon.shell.label, jet.cannonReadyAt, now)
-		: [jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
+	if (index === 0) {
+		rows.push(shotRow(jet, "cannon", cannon.shell.label, jet.cannonReadyAt, now))
+	} else if (!jet.pilot) {
+		rows.push(["操縦手がいません", WARN])
+	}
+	rows.push(loadRow(jet, m.crew.ammo || "gun", gunName(m.crew)))
+	if (jet.supplying) {
+		rows.push(["補給中", GOOD])
+	}
 	rows.push(flareRow(jet, now))
 	if (looksTooHigh(m)) {
 		rows.push(["これより上は撃てません", WARN])
@@ -3459,7 +3555,35 @@ const repairParts = (jet, now) => {
 	placeJet(jet)
 }
 
+// 味方の戦車や航空機の上に、名札を出す。敵には出さず、乗っている本人にも出さない
+const updateVehicleTag = (jet) => {
+	const { type, team } = jet
+	const part = jet.parts[jet.tagPart]
+	if (!team || type.fixed || !part || tickCount % 10 !== 0) {
+		return
+	}
+	const old = jet.tagId === part.id ? jet.tagTexts : new Map()
+	const count = crewOf(jet).length
+	const label = {
+		backgroundColor: TAG_COLORS[team],
+		content: [{ str: `味方の${type.noun}`, style: { color: "#ffffff" } }],
+		subtitle: [count > 0 ? { str: `乗員  ${count}/${type.crew.length}人`, style: { color: "#e8e8e8" } } : { str: "空席", style: { color: GOOD } }],
+	}
+	const texts = new Map()
+	for (const id of api.getPlayerIds()) {
+		const ally = jet.state !== "wreck" && isAllyJet(id, jet) && !jet.crew.some((m) => m && m.pid === id)
+		const shown = ally ? localize(id, label) : null
+		const text = shown ? JSON.stringify(shown) : ""
+		if (text !== (old.get(id) || "")) {
+			safe(() => api.setOtherEntitySetting(id, part.id, "nameTagInfo", shown))
+		}
+		texts.set(id, text)
+	}
+	Object.assign(jet, { tagId: part.id, tagTexts: texts })
+}
+
 const tickJet = (jet, now, dt) => {
+	updateVehicleTag(jet)
 	if (jet.state === "wreck") {
 		tickWreck(jet, now, dt)
 	} else if (jet.type.fixed) {
@@ -3473,6 +3597,7 @@ const tickJet = (jet, now, dt) => {
 		removeJet(jet)
 	}
 	if (jet.state === "active" || jet.state === "parked") {
+		resupply(jet, now, dt)
 		repairParts(jet, now)
 	}
 }
@@ -4025,7 +4150,10 @@ const TEXTS = {
 		"無人の{0}を破壊しました": "You destroyed an empty {0}",
 		"同時に飛ばせるミサイルと爆弾の上限に達しています": "Too many missiles and bombs are in the air",
 		"{0}再装填中 残り {1#}秒": "{0} reloading: {1}s", "{0}を装填中 残り {1#}秒": "{0} loading: {1}s", "{0}準備中 残り {1#}秒": "{0} recharging: {1}s",
-		"{0}を使い切りました。少しずつ補給されます。地面の近くで止まると早くなります": "Out of ammo: {0}. It reloads slowly, or quickly if you stop near the ground",
+		"{0}の弾が切れました。{1}と補給されます": "Out of ammo: {0}. {1} to resupply", "自陣に戻る": "Return to your base", "地上で止まる": "Stop on the ground",
+		"{0}には限りがあります。{1}{2#}秒ほどいると、満タンになります": "Limited supply: {0}. {1} for about {2}s to refill", "弾": "ammo", "燃料と弾": "fuel and ammo", "燃料": "fuel", "自陣に": "Stay at your base", "地上で止まって": "Stop on the ground",
+		"補給が終わりました": "Resupplied", "燃料が切れました。ゆっくり降下します": "Out of fuel. You are gliding down", "燃料が残り少なくなりました。自陣に戻って補給してください": "Low fuel. Return to your base to refuel",
+		"燃料  {0#}%": "Fuel  {0}%", "補給中": "Resupplying", "{0}  弾切れ": "{0}  EMPTY", "{0} {1#}/{2#}": "{0} {1}/{2}", "味方の{0}": "Friendly {0}", "空席": "Empty",
 
 		// --- 右側の表示 ---
 		"主砲": "Main Gun", "ミサイル": "Missile",
@@ -4036,7 +4164,7 @@ const TEXTS = {
 		"速度  {0#}  {1}": "Speed  {0}  {1}", "速度  {0#} / {1#}": "Speed  {0} / {1}", "速度  {0#} / {1#}  ブレーキ": "Speed  {0} / {1}  Brake", "速度  {0#} / {1#}  自動前進": "Speed  {0} / {1}  Auto-drive",
 		"発進・加速  Wキー": "Go / boost  W key", "ロックオン  {0}": "Lock-on  {0}", "高度  {0#}": "Altitude  {0}", "視点  {0}": "View  {0}",
 		"空挺降下  Fキー": "Airdrop  F key", "離陸  Wキー": "Take off  W key", "空挺降下  乗客 {0#}人が降下できます": "Airdrop  {0} passenger(s) ready",
-		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "これより上は撃てません": "Cannot aim any higher", "離れる  Fキー": "Leave  F key",
+		"操縦手がいません": "No driver", "これより上は撃てません": "Cannot aim any higher", "離れる  Fキー": "Leave  F key",
 		"35mm対空機関砲  航空機に特効": "35mm Anti-Air Cannon  strong vs aircraft", "重機関銃  歩兵の足止め向け": "Heavy Machine Gun  strong vs infantry",
 	},
 }

@@ -177,16 +177,15 @@ const CFG = {
 		cannonCooldownMs: 1400,
 	},
 
-	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる） ---
+	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる。壊されると、その拠点では復活しない） ---
 	turret: {
-		rebuildSec: 60, // 壊されてから、自動で直るまでの秒数
 		bulletDamageMult: 0.35, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
 		repairPerSec: 5, // しばらく撃たれていない砲台が、1秒に回復するHP
 		repairDelayMs: 15000, // 最後に撃たれてから、回復が始まるまでの時間
 		// 対空砲。airMult は航空機に当てたときの倍率
-		aa: { hp: 180, damage: 5, airMult: 2.4, intervalMs: 90, range: 200, hitRadius: 1.8, spread: 0.012 },
+		aa: { hp: 180, damage: 5, airMult: 2.4, intervalMs: 90, range: 150, hitRadius: 1.8, spread: 0.012 },
 		// 対戦車砲。tankMult は戦車に当てたときの倍率
-		at: { hp: 200, damage: 85, tankMult: 2.6, radius: 3.5, breakRadius: 1.5, knockback: 10, speed: 130, gravity: 6, range: 190, cooldownMs: 4000 },
+		at: { hp: 200, damage: 85, tankMult: 2.6, radius: 3.5, breakRadius: 1.5, knockback: 10, speed: 130, gravity: 6, range: 160, cooldownMs: 4000 },
 		// 重機関銃トーチカ
 		mg: { hp: 150, damage: 8, intervalMs: 90, range: 110, hitRadius: 1, spread: 0.014 },
 	},
@@ -392,19 +391,40 @@ const TANK_PARTS = [
 // 台の位置。turret は車体から見た砲塔の回転の中心、gun と mg は砲塔から見た主砲と重機関銃の付け根
 const TANK_MOUNTS = { turret: [0, 1.36, -0.1], gun: [0, 0.4, 0], mg: [-0.6, 1.14, -0.5] }
 // 固定砲台。射手が回転の中心にいて、向きが変わっても体は動かない。座標の原点は足元の地面
+// 対空砲。十字の脚で据えた旋回台に、機関部と長い砲身を左右に1組ずつ載せる
 const AA_PARTS = [
-	{ key: "cradle", mount: "turret", size: [2, 1.05, 1.1], pos: [0, 0.525, 0.35], color: OLIVE },
-	{ key: "barrelR", mount: "gun", size: [0.2, 0.2, 3.5], pos: [0.78, 0, 1.45], color: TRACK_BLACK },
-	{ key: "barrelL", mount: "gun", size: [0.2, 0.2, 3.5], pos: [-0.78, 0, 1.45], color: TRACK_BLACK },
+	{ key: "base", size: [1.6, 0.24, 1.6], pos: [0, 0.14, 0], rot: [0, 45 * DEG, 0], color: STEEL },
+	{ key: "legX", size: [3, 0.16, 0.3], pos: [0, 0.09, 0], color: OLIVE_DARK },
+	{ key: "legZ", size: [0.3, 0.16, 3], pos: [0, 0.09, 0], color: OLIVE_DARK },
+	{ key: "cradle", mount: "turret", size: [1.24, 1.08, 0.62], pos: [0, 0.78, 0.62], color: OLIVE },
+	{ key: "sight", mount: "turret", size: [0.5, 0.36, 0.06], pos: [0, 1.6, 0.86], color: STEEL },
+	{ key: "breechR", mount: "gun", size: [0.34, 0.42, 1.5], pos: [0.78, 0, 0.3], color: OLIVE },
+	{ key: "breechL", mount: "gun", size: [0.34, 0.42, 1.5], pos: [-0.78, 0, 0.3], color: OLIVE },
+	{ key: "barrelR", mount: "gun", size: [0.14, 0.14, 2.3], pos: [0.78, 0, 2.15], rot: [0, 0, 45 * DEG], color: TRACK_BLACK },
+	{ key: "barrelL", mount: "gun", size: [0.14, 0.14, 2.3], pos: [-0.78, 0, 2.15], rot: [0, 0, 45 * DEG], color: TRACK_BLACK },
 ]
+// 対戦車砲。2つの車輪と、後ろへ開く2本の脚。防盾は、砲身をはさむ2枚の板を斜めに向ける
 const AT_PARTS = [
-	{ key: "axle", mount: "turret", size: [2.4, 0.84, 0.8], pos: [0.1, 0.44, 0.75], color: TRACK_BLACK },
-	{ key: "shield", mount: "turret", size: [2.3, 0.95, 0.12], pos: [0.1, 1.1, 1.2], rot: [-10 * DEG, 0, 0], color: OLIVE },
-	{ key: "barrel", mount: "gun", size: [0.28, 0.28, 4.4], pos: [0, 0, 1.6], rot: [0, 0, 45 * DEG], color: OLIVE_DARK },
+	{ key: "wheelR", mount: "turret", size: [0.26, 0.92, 0.92], pos: [1.62, 0.47, 0.8], color: TRACK_BLACK },
+	{ key: "wheelL", mount: "turret", size: [0.26, 0.92, 0.92], pos: [-0.42, 0.47, 0.8], color: TRACK_BLACK },
+	{ key: "trailR", mount: "turret", size: [0.2, 0.22, 2.9], pos: [1.3, 0.34, -0.5], rot: [-9 * DEG, -20 * DEG, 0], color: OLIVE_DARK },
+	{ key: "trailL", mount: "turret", size: [0.2, 0.22, 2.9], pos: [0.48, 0.34, -0.5], rot: [-9 * DEG, 3 * DEG, 0], color: OLIVE_DARK },
+	{ key: "shieldR", mount: "turret", size: [1.1, 1.15, 0.1], pos: [1.18, 1.22, 1.2], rot: [-10 * DEG, 20 * DEG, 0], color: OLIVE },
+	{ key: "shieldL", mount: "turret", size: [1.1, 1.15, 0.1], pos: [0.02, 1.22, 1.2], rot: [-10 * DEG, -20 * DEG, 0], color: OLIVE },
+	{ key: "breech", mount: "gun", size: [0.42, 0.44, 0.62], pos: [0, 0, -0.2], color: STEEL },
+	{ key: "slide", mount: "gun", size: [0.34, 0.3, 1.7], pos: [0, -0.16, 0.9], color: OLIVE_DARK },
+	{ key: "barrel", mount: "gun", size: [0.19, 0.19, 3.5], pos: [0, 0.02, 1.8], rot: [0, 0, 45 * DEG], color: OLIVE },
+	{ key: "brake", mount: "gun", size: [0.42, 0.28, 0.4], pos: [0, 0.02, 3.65], color: STEEL },
 ]
+// 重機関銃。三脚に載せ、左に弾薬箱を付ける
 const MG_PARTS = [
-	{ key: "shield", mount: "turret", size: [1.1, 1.3, 0.12], pos: [0, 0.65, 1.1], color: OLIVE },
-	{ key: "gun", mount: "gun", size: [0.2, 0.24, 2], pos: [0, 0, 0.7], color: TRACK_BLACK },
+	{ key: "legF", mount: "turret", size: [0.1, 0.1, 1.24], pos: [0, 0.56, 0.98], rot: [60 * DEG, 0, 0], color: STEEL },
+	{ key: "legR", mount: "turret", size: [0.1, 0.1, 1.3], pos: [0.34, 0.56, 0.5], rot: [58 * DEG, 100 * DEG, 0], color: STEEL },
+	{ key: "legL", mount: "turret", size: [0.1, 0.1, 1.3], pos: [-0.34, 0.56, 0.5], rot: [58 * DEG, -100 * DEG, 0], color: STEEL },
+	{ key: "shield", mount: "gun", size: [0.96, 0.6, 0.06], pos: [0, 0.02, 0.62], rot: [-8 * DEG, 0, 0], color: OLIVE },
+	{ key: "gun", mount: "gun", size: [0.2, 0.26, 0.95], pos: [0, 0, 0.15], color: TRACK_BLACK },
+	{ key: "ammo", mount: "gun", size: [0.28, 0.3, 0.36], pos: [-0.26, -0.06, 0.2], color: OLIVE_DARK },
+	{ key: "barrel", mount: "gun", size: [0.11, 0.11, 1.2], pos: [0, 0.03, 1.15], rot: [0, 0, 45 * DEG], color: STEEL },
 ]
 // 軽戦車。主力戦車よりひと回り小さい、砂色の車体
 const SAND_TAN = [150, 132, 92]
@@ -3069,12 +3089,13 @@ const tickTurret = (jet, now, dt) => {
 		updateHud(m, now)
 	}
 }
-// 壊された砲台を、時間がたったら同じ場所に作り直す
+// 砲台を置く。壊された砲台は作り直さない
 const updateTurretSites = (now) => {
+	turretSites = turretSites.filter(({ jet }) => !jet || jet.state !== "removed" || jet.hp > 0)
 	for (const site of turretSites) {
 		if (site.jet && site.jet.state === "removed") {
-			site.jet = null
-			site.rebuildAt = now + CFG.turret.rebuildSec * 1000
+			site.jet = null // 壊されたのではなく、不具合などで消えたとき
+			site.rebuildAt = now + 5000
 		}
 		if (!site.jet && now >= site.rebuildAt) {
 			const { type, team, pos, yaw } = site

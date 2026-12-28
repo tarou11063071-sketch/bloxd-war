@@ -52,7 +52,7 @@ const CFG = {
 	},
 
 	// --- 攻防戦（hq_assault）。赤が攻め、青が守り。3つの拠点を順番に攻める ---
-	hqMatchSec: 12 * 60,
+	hqMatchSec: 15 * 60,
 	hqDefenseTickets: 100, // 守り側のチケット。守り側が1人倒れるたびに1減り、0になると守り側は復活できなくなる
 	hqDefenseTicketBonus: 35, // 拠点が1つ落ちるたびに、守り側へ足すチケット
 	hqAttackRespawnSec: 5, // 攻め側は無限に復活できる
@@ -61,7 +61,8 @@ const CFG = {
 	hqCaptureMaxLead: 3, // ゲージの速さに数える人数差の上限
 	hqGaugeDecay: 2, // 拠点の中に攻め側がいないとき、ゲージが1秒で戻る量
 	hqCaptureCoins: 30, // 拠点を落としたとき、攻略に参加した人がもらうコイン
-	hqSorties: { red: { tank: 2, lightTank: 2, car: 3, attacker: 1, transport: 1 }, blue: { stealth: 2, car: 2 } }, // 陣営ごとに使える兵器と、同時に出せる数（戦車は2種類の合計で2両まで）
+	// 陣営ごとに使える兵器と、同時に出せる数（戦車は2種類の合計、戦闘機も2種類の合計で数える）
+	hqSorties: { red: { tank: 3, lightTank: 3, car: 3, attacker: 2, stealth: 2, transport: 1 }, blue: { tank: 2, lightTank: 2, car: 3, stealth: 2 } },
 
 	// --- 復活 ---
 	respawnSec: 3, // チームデスマッチ
@@ -158,55 +159,61 @@ const CFG = {
 	// 西の低地から東の司令部へ、2段の崖を上がっていく。座標は要塞の中心からのずれで、y は足元の地面の高さ
 	hqMap: {
 		offset: [0, 0, 320], // 上の戦場の中心から、要塞の中心までのずれ。戦場と重ならないようにする
-		halfX: 140,
-		halfZ: 80,
+		halfX: 240,
+		halfZ: 125,
 		digDepth: 7,
 		clearHeight: 42,
-		terraces: [{ x: -18, y: 5 }, { x: 36, y: 10 }], // この x から東の地面が、y の高さになる
+		terraces: [{ x: 14, y: 5 }, { x: 124, y: 10 }], // この x から東の地面が、y の高さになる
 		// 攻める順に並べた拠点
 		//   radius 占領できる範囲、height その上下の幅、pole 旗ざおの高さ、npc 補給NPCの位置（旗からのずれ）
 		//   attack, defense その拠点を攻めている間の、攻め側と守り側の復活地点（空なら基地）
+		//   yard 前線の車両エリア。守り側が使い、拠点が落ちたあとは攻め側が使う
 		//   guns 守り側の固定砲台。type は aa 対空砲、at 対戦車砲、mg 重機関銃。face は正面の向き（無ければ西の攻め側）
 		flags: [
 			{
-				id: "1", label: "第1拠点", name: "前哨基地", pos: [-44, 4, -20], radius: 10, height: 8, pole: 8, npc: [5, 0, 7],
-				attack: [], defense: [[14, 7, 21], [17, 7, 11], [17, 7, 17], [10, 7, 24]],
-				guns: [{ type: "at", pos: [-57, 5, -20] }, { type: "mg", pos: [-54, 5, -29] }, { type: "mg", pos: [-54, 5, -11] }, { type: "aa", pos: [-31, 5, -20] }],
+				id: "1", label: "第1拠点", name: "前哨基地", pos: [-80, 4, -20], radius: 10, height: 8, pole: 8, npc: [5, 0, 7],
+				attack: [], defense: [[-20, 0, -34], [-20, 0, -29], [-15, 0, -34], [-15, 0, -29]],
+				yard: { x1: -54, x2: -35, z1: -22, z2: 1, y: 0, npc: [-56, 0, -12], pads: [[-48, 0, -16], [-40, 0, -16], [-44, 0, -5]] },
+				guns: [{ type: "at", pos: [-93, 5, -20] }, { type: "mg", pos: [-90, 5, -29] }, { type: "mg", pos: [-90, 5, -11] }, { type: "aa", pos: [-67, 5, -20] }],
 			},
 			{
-				id: "2", label: "第2拠点", name: "防衛要塞", pos: [8, 7, 14], radius: 10, height: 8, pole: 8, npc: [6, 0, -7],
-				attack: [[-48, 4, -30], [-40, 4, -30], [-48, 4, -10], [-40, 4, -10]], defense: [[45, 10, -7], [46, 10, 2], [46, 10, 16], [46, 10, 21]],
-				guns: [{ type: "at", pos: [-4, 10, 3] }, { type: "mg", pos: [-4, 10, 25] }, { type: "mg", pos: [20, 10, 25], face: [0, 0, 1] }, { type: "aa", pos: [20, 10, 3] }],
+				id: "2", label: "第2拠点", name: "防衛要塞", pos: [40, 7, 14], radius: 10, height: 8, pole: 8, npc: [6, 0, -7],
+				attack: [[-84, 4, -30], [-76, 4, -30], [-84, 4, -10], [-76, 4, -10]], defense: [[133, 10, -7], [134, 10, 2], [134, 10, 16], [134, 10, 21]],
+				yard: { x1: 64, x2: 83, z1: -15, z2: 8, y: 5, npc: [62, 5, -5], pads: [[70, 5, -9], [78, 5, -9], [74, 5, 2]] },
+				guns: [{ type: "at", pos: [28, 10, 3] }, { type: "mg", pos: [28, 10, 25] }, { type: "mg", pos: [52, 10, 25], face: [0, 0, 1] }, { type: "aa", pos: [52, 10, 3] }],
 			},
 			{
-				id: "3", label: "第3拠点「司令部」", name: "司令部", pos: [62, 12, 0], radius: 10, height: 6, pole: 5, npc: [10, 0, 9],
-				attack: [[0, 7, 9], [0, 7, 19], [4, 7, 22], [4, 7, 7]], defense: [],
-				guns: [{ type: "at", pos: [45, 11, -12] }, { type: "mg", pos: [42, 11, 9] }, { type: "mg", pos: [56, 11, -21] }, { type: "aa", pos: [70, 22, -6] }],
+				id: "3", label: "第3拠点「司令部」", name: "司令部", pos: [150, 12, 0], radius: 10, height: 6, pole: 5, npc: [10, 0, 9],
+				attack: [[32, 7, 9], [32, 7, 19], [36, 7, 22], [36, 7, 7]], defense: [],
+				guns: [{ type: "at", pos: [133, 11, -12] }, { type: "mg", pos: [130, 11, 9] }, { type: "mg", pos: [144, 11, -21] }, { type: "aa", pos: [158, 22, -6] }],
 			},
 		],
 		// 基地。項目の意味は map.base と同じで、無い項目の設備は使えない
 		bases: {
 			red: {
-				front: -114,
-				spawns: [[-133, 0, -4], [-133, 0, 0], [-133, 0, 4], [-130, 0, -4], [-130, 0, 0], [-130, 0, 4]],
-				supplyNpc: [-126, 1, -6],
-				jetNpc: [-131, 1, 27],
-				jetPad: [-128, 0, 35],
-				transportPad: [-111, 0, 35],
-				runway: { x1: -138, x2: -104, z1: 30, z2: 39 },
-				tankNpc: [-131, 0, -16],
-				tankPads: [[-124, 0, -22], [-133, 0, -22], [-128, 0, -30]],
-				motorPool: { x1: -137, x2: -120, z1: -34, z2: -18 },
-				safe: [{ x1: -139, x2: -122, z1: -12, z2: 12 }, { x1: -139, x2: -103, z1: 25, z2: 41 }, { x1: -139, x2: -113, z1: -36, z2: -14 }],
+				front: -214,
+				spawns: [[-233, 0, -4], [-233, 0, 0], [-233, 0, 4], [-230, 0, -4], [-230, 0, 0], [-230, 0, 4]],
+				supplyNpc: [-226, 1, -6],
+				jetNpc: [-231, 1, 27],
+				jetPad: [-228, 0, 35],
+				transportPad: [-211, 0, 35],
+				runway: { x1: -238, x2: -204, z1: 30, z2: 39 },
+				tankNpc: [-231, 0, -16],
+				tankPads: [[-224, 0, -22], [-233, 0, -22], [-228, 0, -30]],
+				motorPool: { x1: -237, x2: -220, z1: -34, z2: -18 },
+				safe: [{ x1: -239, x2: -222, z1: -12, z2: 12 }, { x1: -239, x2: -203, z1: 25, z2: 41 }, { x1: -239, x2: -213, z1: -36, z2: -14 }],
 			},
 			blue: {
-				front: 114,
-				spawns: [[133, 10, -4], [133, 10, 0], [133, 10, 4], [130, 10, -4], [130, 10, 0], [130, 10, 4]],
-				supplyNpc: [126, 11, -6],
-				jetNpc: [131, 11, 27],
-				jetPad: [128, 10, 35],
-				runway: { x1: 104, x2: 138, z1: 30, z2: 39 },
-				safe: [{ x1: 122, x2: 139, z1: -12, z2: 12, y: 10 }, { x1: 103, x2: 139, z1: 25, z2: 41, y: 10 }],
+				front: 214,
+				spawns: [[233, 10, -4], [233, 10, 0], [233, 10, 4], [230, 10, -4], [230, 10, 0], [230, 10, 4]],
+				supplyNpc: [226, 11, -6],
+				jetNpc: [231, 11, 27],
+				jetPad: [228, 10, 35],
+				runway: { x1: 204, x2: 238, z1: 30, z2: 39 },
+				tankNpc: [231, 10, -16],
+				tankPads: [[224, 10, -22], [233, 10, -22], [228, 10, -30]],
+				motorPool: { x1: 220, x2: 237, z1: -34, z2: -18 },
+				safe: [{ x1: 222, x2: 239, z1: -12, z2: 12, y: 10 }, { x1: 203, x2: 239, z1: 25, z2: 41, y: 10 }, { x1: 213, x2: 239, z1: -36, z2: -14, y: 10 }],
 			},
 		},
 	},
@@ -557,7 +564,7 @@ const createField = (info) => ({
 		inside: { red: [], blue: [] },
 		painted: "", // いま旗に塗ってある羊毛
 	})),
-	safe: [...info.bases.red.safe, ...info.bases.blue.safe],
+	safe: [...info.bases.red.safe, ...info.bases.blue.safe, ...info.map.flags.map((f) => f.yard).filter(Boolean)],
 	guns: info.map.flags.flatMap((f) => (f.guns || []).map((gun) => gun.pos)),
 	...info,
 })
@@ -567,7 +574,7 @@ const FIELDS = {
 		bases: { red: CFG.map.base, blue: flipBase(CFG.map.base) }, createPlan: () => createPlan(),
 	}),
 	hq: createField({
-		key: "hq", name: "要塞", command: "!buildhq", version: 2, dbBuilt: "hqBuilt", dbDamage: "hqDamage", map: CFG.hqMap,
+		key: "hq", name: "要塞", command: "!buildhq", version: 3, dbBuilt: "hqBuilt", dbDamage: "hqDamage", map: CFG.hqMap,
 		bases: CFG.hqMap.bases, createPlan: () => createHqPlan(),
 	}),
 }
@@ -1221,6 +1228,8 @@ const createHqMode = (info) => {
 		roles,
 		// 補給NPCを出しておく拠点。攻めている拠点と、その前後だけにして、メッシュを節約する
 		uses: (flag) => Math.abs(points.indexOf(flag) - state.stage) <= 1,
+		// 守り側は攻められている拠点の、攻め側はひとつ前に落とした拠点の車両エリアを使う
+		yard: (team) => (points[team === "red" ? state.stage - 1 : state.stage] || {}).yard,
 		start() {
 			points.forEach((f) => (f.owner = "blue"))
 			match.tickets = { red: 0, blue: CFG.hqDefenseTickets }
@@ -1681,8 +1690,8 @@ const updateLobby = (now) => {
 		match.startAt = now + CFG.lobbySec * 1000
 	} else if (now >= match.startAt) {
 		startMatch(now)
-	} else if (match.startAt - now <= 5000) {
-		api.getPlayerIds().forEach((id) => safe(() => api.playSound(id, "beep", 0.5, 1)))
+	} else if (match.startAt - now <= 3000) {
+		api.getPlayerIds().forEach((id) => safe(() => api.playSound(id, "uiClick", 0.3, 1))) // 開始の3秒前から、小さなクリック音
 	}
 }
 
@@ -2208,18 +2217,23 @@ const inBaseZone = (id, zone, margin) => {
 	const [x, , z] = toLocal(api.getPosition(id))
 	return !!zone && x >= zone.x1 - margin && x <= zone.x2 + margin && z >= zone.z1 - margin && z <= zone.z2 + margin
 }
+// 攻防戦で、そのチームがいま使える前線の車両エリア。無ければ null
+const yardOf = (team) => (mode.yard && mode.yard(team)) || null
+const inYard = (id, team) => !!yardOf(team) && inBaseZone(id, yardOf(team), 4)
+// 車両が現れる場所の候補。前線の車両エリアにいるなら、そこから出す
+const vehiclePads = (id, team) => (inYard(id, team) ? yardOf(team).pads : baseOf(team).tankPads)
 const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, baseOf(team).runway, 8)
 const desks = {
 	jet: createSortieDesk({ group: "jet", label: "戦闘機", unit: "機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
 	transport: createSortieDesk({ group: "transport", label: "輸送機", unit: "機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
 	tank: createSortieDesk({
 		group: "tank", label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
-		inZone: (id, team) => inBaseZone(id, baseOf(team).motorPool, 4),
+		inZone: (id, team) => inYard(id, team) || inBaseZone(id, baseOf(team).motorPool, 4),
 	}),
 	// 車両エリアの無い基地では、滑走路から車を出す
 	car: createSortieDesk({
 		group: "car", label: "車", unit: "台", settings: CFG.car, zoneName: "車両エリア（無い基地では滑走路）",
-		inZone: (id, team) => (baseOf(team).motorPool ? inBaseZone(id, baseOf(team).motorPool, 4) : inBaseZone(id, baseOf(team).runway, 8)),
+		inZone: (id, team) => inYard(id, team) || (baseOf(team).motorPool ? inBaseZone(id, baseOf(team).motorPool, 4) : inBaseZone(id, baseOf(team).runway, 8)),
 	}),
 }
 
@@ -2264,8 +2278,7 @@ const launchCar = (id) => {
 		}
 		removeCar(old, false)
 	}
-	const { tankPads, jetPad } = baseOf(team)
-	const pos = (tankPads || [jetPad]).map(standAt).find((spot) => !isCarNear(spot, 5) && !callVehicle("isVehicleNear", spot, 6))
+	const pos = (vehiclePads(id, team) || [baseOf(team).jetPad]).map(standAt).find((spot) => !isCarNear(spot, 5) && !callVehicle("isVehicleNear", spot, 6))
 	if (!pos) {
 		say(id, PAD_BLOCKED, "#ffcf6b")
 		return
@@ -2374,8 +2387,8 @@ const launch = (id, key) => {
 	} else if (typeof globalThis.launchJetAt !== "function") {
 		say(id, "兵器のコード（jet_fighter.js）が入っていません", "#ffcf6b")
 	} else if (isReady() && teamOf[id]) {
-		const { jetPad, transportPad, tankPads } = baseOf(teamOf[id])
-		const pads = (group === "tank" ? tankPads : [group === "transport" ? transportPad : jetPad]).map(standAt).filter((pos) => !isCarNear(pos, 5))
+		const { jetPad, transportPad } = baseOf(teamOf[id])
+		const pads = (group === "tank" ? vehiclePads(id, teamOf[id]) : [group === "transport" ? transportPad : jetPad]).map(standAt).filter((pos) => !isCarNear(pos, 5))
 		if (pads.length > 0) {
 			callVehicle("launchJetAt", id, pads, facingEnemy(teamOf[id]), key)
 		} else {
@@ -2624,6 +2637,9 @@ const npcs = [
 		...home.flags.map((flag) => ({
 			flag, name: `${flag.label} 補給NPC`, prompt: "ブロックやアイテムを買う", head: "trader_black", action: "supply", pos: flag.npcPos, face: [-1, 0, -1],
 		})),
+		...["red", "blue"].flatMap((team) => home.flags.filter((flag) => flag.yard).map(({ yard }) => ({
+			team, yard, name: "前線 戦車・車 出撃受付", prompt: "乗る車両を選ぶ", pos: yard.npc, face: [1, 0, 0], action: "sortie",
+		}))),
 	].map((npc) => ({ ...npc, field: home }))),
 ].map((npc) => ({ ...npc, id: null, retryAt: 0 }))
 let npcsDirty = false
@@ -2640,7 +2656,7 @@ const deleteNpc = (npc) => {
 }
 const updateNpcs = (now) => {
 	for (const npc of npcs) {
-		if (!!npc.inLobby !== (match.phase === "lobby") || npc.field !== field || (npc.flag && !mode.uses(npc.flag))) {
+		if (!!npc.inLobby !== (match.phase === "lobby") || npc.field !== field || (npc.flag && !mode.uses(npc.flag)) || (npc.yard && yardOf(npc.team) !== npc.yard)) {
 			deleteNpc(npc)
 			npc.retryAt = 0
 			continue
@@ -3216,10 +3232,13 @@ const createHqPlan = () => {
 	const groundAt = (x) => (x >= terraces[1].x ? terraces[1].y : x >= terraces[0].x ? terraces[0].y : 0)
 	const [low, high] = terraces // 1段目と2段目
 	const [outpost, fort, bunker] = points
+	const edge = halfZ - 21 // ここから外は岩山
 
 	const ground = () => {
-		for (let y = 1; y <= clearHeight; y += 4) {
-			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, clearHeight), halfZ, "Air")
+		// 前の版の見えない壁が中に残らないように、壁の高さまで空にする
+		const top = Math.max(clearHeight, CFG.wallHeight)
+		for (let y = 1; y <= top; y += 4) {
+			fill(-halfX, y, -halfZ, halfX, Math.min(y + 3, top), halfZ, "Air")
 		}
 		fill(-halfX, -digDepth, -halfZ, halfX, -4, halfZ, "Stone")
 		fill(-halfX, -3, -halfZ, halfX, -1, halfZ, "Dirt")
@@ -3237,9 +3256,9 @@ const createHqPlan = () => {
 		for (const [x, y] of [[-halfX, 0], [halfX, high.y]]) {
 			fill(x, y + 1, -halfZ, x, y + 5, halfZ, "Stone Bricks")
 			for (const side of [-1, 1]) {
-				fill(x, y + 6, side * 58, x, y + 14, side * halfZ, "Stone")
+				fill(x, y + 6, side * (edge - 1), x, y + 14, side * halfZ, "Stone")
 			}
-			fill(x, y + 6, -57, x, y + 6, 57, "Light Gray Concrete")
+			fill(x, y + 6, 2 - edge, x, y + 6, edge - 2, "Light Gray Concrete")
 		}
 	}
 
@@ -3267,7 +3286,7 @@ const createHqPlan = () => {
 		for (const side of [-1, 1]) {
 			for (let x = -halfX + 4; x < halfX; x += between(7, 10)) {
 				const r = between(9, 12)
-				peak(x, side * Math.max(halfZ - between(0, 7), 59 + r), r, between(3, 6))
+				peak(x, side * Math.max(halfZ - between(0, 7), edge + r), r, between(3, 6))
 			}
 			// いちばん奥の尾根。山を登っても、歩いては戦場の外へ出られない高さにする
 			for (let x = -halfX; x <= halfX;) {
@@ -3285,7 +3304,7 @@ const createHqPlan = () => {
 	const cliffs = () => {
 		terraces.forEach(({ x, y }, i) => {
 			const bottom = i > 0 ? terraces[i - 1].y : 0
-			for (let z = -58; z < 58;) {
+			for (let z = 1 - edge; z < edge - 1;) {
 				const end = z + between(1, 4)
 				if (!CLIFF_PATHS[i].some(([z1, z2]) => z <= z2 + 1 && end >= z1 - 1)) {
 					const out = between(0, 3)
@@ -3302,13 +3321,13 @@ const createHqPlan = () => {
 	// 荒れた地面と、砲弾の穴。道・陣地・建物は避ける
 	const isOpenGround = (x, z, r) => !HQ_KEEP.some(([x1, z1, x2, z2]) => x + r >= x1 && x - r <= x2 && z + r >= z1 && z - r <= z2)
 	const scars = () => {
-		for (let n = 0; n < 90; n++) {
-			const [x, z, r] = [between(-108, 108), between(-56, 56), between(2, 4)]
+		for (let n = 0; n < 240; n++) {
+			const [x, z, r] = [between(-208, 208), between(4 - edge, edge - 4), between(2, 4)]
 			circle(fill, x, z, r, groundAt(x), x < 0 ? pick2(MUD, random) : pick2(DRY, random))
 		}
-		for (let n = 0, made = 0; n < 400 && made < 34; n++) {
-			const x = n % 3 > 0 ? between(-108, -24) : between(-12, 108) // 前線になる西の低地に多く作る
-			const [z, r] = [between(-56, 56), between(2, 4)]
+		for (let n = 0, made = 0; n < 1400 && made < 90; n++) {
+			const x = n % 3 > 0 ? between(-208, -6) : between(20, 208) // 前線になる西の低地に多く作る
+			const [z, r] = [between(4 - edge, edge - 4), between(2, 4)]
 			if (!isOpenGround(x, z, r + 2)) {
 				continue
 			}
@@ -3332,49 +3351,54 @@ const createHqPlan = () => {
 	}
 	const routes = () => {
 		// 赤の門から坂の下まで続く舗装道路。中央の線はかすれ、砲撃で崩れた所がある
-		fill(-113, 0, -3, -66, 0, 3, "Gravel")
-		fill(-113, 0, -2, -84, 0, 2, "Gray Concrete")
-		fill(-88, 0, 3, -82, 0, 16, "Gravel")
-		fill(-83, 0, 8, -34, 0, 16, "Gravel")
-		fill(-83, 0, 9, -34, 0, 15, "Gray Concrete")
-		fill(-87, 0, 2, -83, 0, 15, "Gray Concrete")
-		for (const [x1, x2, z] of [[-112, -88, 0], [-80, -36, 12]]) {
+		fill(-213, 0, -3, -104, 0, 3, "Gravel")
+		fill(-213, 0, -2, -124, 0, 2, "Gray Concrete")
+		fill(-128, 0, 3, -122, 0, 16, "Gravel")
+		fill(-123, 0, 8, -2, 0, 16, "Gravel")
+		fill(-123, 0, 9, -2, 0, 15, "Gray Concrete")
+		fill(-127, 0, 2, -123, 0, 15, "Gray Concrete")
+		for (const [x1, x2, z] of [[-212, -128, 0], [-120, -4, 12]]) {
 			for (let x = x1; x < x2; x += 5) {
 				if (random() < 0.75) {
 					fill(x, 0, z, x + 2, 0, z, "White Concrete")
 				}
 			}
-			for (let n = 0; n < 5; n++) {
+			for (let n = 0; n < 10; n++) {
 				circle(fill, between(x1 + 2, x2 - 2), z + between(-3, 3), 1, 0, pick2(MUD, random))
 			}
 		}
-		fill(-34, 0, 38, -29, 0, 46, "Gravel")
+		fill(-2, 0, 38, 3, 0, 46, "Gravel")
 		// 1段目への道。戦車も上れる坂、北の階段、南の坂
 		slope(low.x, 10, 18, 0, low.y, 3, "Gravel")
 		slope(low.x, -44, -40, 0, low.y, 1, "Stone Bricks")
 		slope(low.x, 40, 45, 0, low.y, 2, "Gravel")
+		// 南北の端を回り込む、戦車用の広い坂。1段目と2段目の両方にある
+		for (const [z1, z2] of [[-84, -76], [76, 84]]) {
+			slope(low.x, z1, z2, 0, low.y, 3, "Gravel")
+			slope(high.x, z1, z2, low.y, high.y - low.y, 3, "Gravel")
+		}
 		// 2段目への道。戦車も上れる坂は北寄り、正面の階段は司令部の前
 		slope(high.x, -24, -16, low.y, high.y - low.y, 3, "Gravel")
 		slope(high.x, -4, 4, low.y, high.y - low.y, 1, "Stone Bricks")
 		slope(high.x, -44, -40, low.y, high.y - low.y, 1, "Stone Bricks")
 		slope(high.x, 40, 45, low.y, high.y - low.y, 1, "Stone Bricks")
-		fill(low.x, low.y, 10, -7, low.y, 18, "Gravel")
-		fill(low.x, low.y, -24, 20, low.y, -18, "Gravel")
+		fill(low.x, low.y, 10, 25, low.y, 18, "Gravel")
+		fill(low.x, low.y, -24, 108, low.y, -18, "Gravel")
 		// 要塞の南をくぐって裏へ出る地下通路
-		fill(low.x, 0, 29, 26, 4, 33, "Stone Bricks")
-		fill(low.x, 1, 30, 25, 3, 32, "Air")
-		for (let x = low.x + 4; x < 20; x += 8) {
+		fill(low.x, 0, 29, 58, 4, 33, "Stone Bricks")
+		fill(low.x, 1, 30, 57, 3, 32, "Air")
+		for (let x = low.x + 4; x < 52; x += 8) {
 			fill(x, 4, 31, x, 4, 31, "Glow Lamp")
 		}
-		fill(21, 1, 30, 25, low.y, 32, "Air")
+		fill(53, 1, 30, 57, low.y, 32, "Air")
 		for (const z of [30, 31, 32]) {
-			stairs(fill, 21, 1, z, 1, 0, low.y, "Stone Bricks")
+			stairs(fill, 53, 1, z, 1, 0, low.y, "Stone Bricks")
 		}
 		// 崖の上の土のう。道の前は開けておく
-		for (const [z1, z2] of [[-34, -30], [-14, -10], [-4, 0], [20, 24], [35, 38]]) {
+		for (const [z1, z2] of [[-72, -68], [-58, -54], [-34, -30], [-14, -10], [-4, 0], [20, 24], [35, 38], [54, 58], [68, 72]]) {
 			sandbags(fill, low.x + 1, z1, low.x + 1, z2, low.y + 1)
 		}
-		for (const [z1, z2] of [[-37, -33], [-13, -9], [15, 19], [24, 28], [34, 38]]) {
+		for (const [z1, z2] of [[-72, -68], [-56, -52], [-37, -33], [-13, -9], [15, 19], [24, 28], [34, 38], [54, 58], [68, 72]]) {
 			sandbags(fill, high.x + 1, z1, high.x + 1, z2, high.y + 1)
 		}
 	}
@@ -3382,7 +3406,7 @@ const createHqPlan = () => {
 	// 前線の跡。赤の基地と第1拠点の間に、塹壕・対戦車障害物・壊れた村を置く
 	const frontLine = () => {
 		// 折れ曲がった塹壕。深さは1段で、土のうの陰に隠れられる。切れ目は戦車も通れる
-		for (const [x, z1, z2] of [[-90, -56, -48], [-88, -47, -40], [-90, -39, -32], [-91, -13, -6], [-91, 19, 26], [-89, 27, 34], [-91, 41, 48], [-89, 49, 56]]) {
+		for (const [x, z1, z2] of [[-159, -102, -94], [-157, -93, -86], [-159, -72, -64], [-160, -56, -48], [-158, -47, -40], [-160, -39, -32], [-161, -13, -6], [-161, 19, 26], [-159, 47, 54], [-157, 55, 62], [-159, 74, 82], [-157, 83, 90]]) {
 			fill(x, 0, z1, x + 1, 0, z2, "Air")
 			fill(x, -1, z1, x + 1, -1, z2, "Maple Wood Planks")
 			fill(x + 2, 1, z1 + 1, x + 2, 1, z2 - 1, SANDBAG)
@@ -3390,20 +3414,20 @@ const createHqPlan = () => {
 			fill(x - 1, 0, z1, x - 1, 0, z2, "Rocky Dirt")
 		}
 		// 対戦車障害物。人はすき間を通れる
-		for (const [z1, z2] of [[-52, -30], [-14, -6], [20, 27], [42, 56]]) {
+		for (const [z1, z2] of [[-100, -88], [-66, -40], [-14, -6], [20, 27], [48, 66], [84, 100]]) {
 			for (let z = z1; z <= z2; z += 3) {
-				fill(-77 + (z % 2 ? 2 : 0), 1, z, -77 + (z % 2 ? 2 : 0), 2, z, "Light Gray Concrete")
+				fill(-147 + (z % 2 ? 2 : 0), 1, z, -147 + (z % 2 ? 2 : 0), 2, z, "Light Gray Concrete")
 			}
 		}
-		for (const [x, z] of [[-83, -12], [-81, -8], [-84, 22], [-82, 26], [-83, 45], [-81, 50]]) {
+		for (const [x, z] of [[-153, -12], [-151, -8], [-154, 22], [-152, 26], [-153, 52], [-151, 58], [-153, -60], [-151, -54]]) {
 			fill(x - 1, 1, z, x + 1, 1, z, "Block of Iron")
 			fill(x, 1, z - 1, x, 2, z + 1, "Block of Iron")
 			fill(x, 2, z - 1, x, 2, z - 1, "Air")
 			fill(x, 2, z + 1, x, 2, z + 1, "Air")
 		}
 		// 道路沿いの電柱。2本は折れている
-		for (const [x, h] of [[-110, 7], [-102, 7], [-94, 3], [-68, 7], [-60, 2], [-52, 7]]) {
-			const z = x < -88 ? -5 : 18
+		for (const [x, h] of [[-208, 7], [-194, 7], [-180, 3], [-166, 7], [-140, 7], [-112, 7], [-98, 2], [-84, 7], [-58, 7], [-32, 2], [-12, 7]]) {
+			const z = x < -128 ? -5 : 18
 			fill(x, 1, z, x, h, z, "Barkless Pine Log")
 			if (h === 7) {
 				fill(x, 6, z - 1, x, 6, z + 1, "Barkless Pine Log")
@@ -3412,7 +3436,7 @@ const createHqPlan = () => {
 			}
 		}
 		// 壊れた教会。鐘楼の上までは上れない
-		const church = at(fill, -108, -56)
+		const church = at(fill, -188, -82)
 		church(0, 0, 0, 13, 0, 8, "Smooth Stone")
 		walls(church, 0, 1, 0, 13, 6, 8, "Sandstone Bricks")
 		walls(church, 0, 1, 0, 4, 12, 4, "Sandstone Bricks")
@@ -3437,7 +3461,7 @@ const createHqPlan = () => {
 	}
 	// 青の拠点の奥。ヘリポート・燃料タンク・天幕・監視塔
 	const rearArea = () => {
-		const put = at(fill, 0, 0, high.y)
+		const put = at(fill, 100, 0, high.y)
 		circle(put, 94, -2, 9, 0, "Yellow Concrete")
 		circle(put, 94, -2, 8, 0, "Gray Concrete")
 		put(91, 0, -5, 91, 0, 1, "White Concrete")
@@ -3451,7 +3475,7 @@ const createHqPlan = () => {
 			circle(put, x, z, 2, 6, "Light Gray Concrete")
 		}
 		put(86, 1, -46, 104, 1, -46, "Block of Iron")
-		for (const [x, z] of [[84, -20], [92, -20], [100, -20], [84, -32], [92, -32]]) {
+		for (const [x, z] of [[84, -64], [92, -64], [100, -64], [84, -76], [92, -76]]) {
 			// 天幕。東西の両側が開いている
 			put(x, 0, z, x + 5, 0, z + 5, "Rocky Dirt")
 			put(x, 1, z, x + 5, 2, z, "Green Wool")
@@ -3461,7 +3485,7 @@ const createHqPlan = () => {
 			put(x + 2, 3, z + 2, x + 3, 3, z + 3, "Air")
 			put(x + 2, 1, z + 1, x + 3, 1, z + 1, "Crate")
 		}
-		for (const [x, z] of [[80, -56], [80, 54], [108, 54]]) {
+		for (const [x, z] of [[76, -88], [76, 58], [104, 58]]) {
 			for (const [dx, dz] of [[0, 0], [4, 0], [0, 4], [4, 4]]) {
 				put(x + dx, 1, z + dz, x + dx, 6, z + dz, "Block of Iron")
 			}
@@ -3514,31 +3538,37 @@ const createHqPlan = () => {
 		inner(-21, 2, -40, -20, 3, -40, "Glass")
 		inner(-14, 2, -40, -13, 3, -40, "Glass")
 		inner(-17, 4, -44, -17, 4, -44, "Glow Lamp")
-		if (bases[team].motorPool) {
-			motorPool(put, pool)
+		motorPool(put, pool)
+		if (team === "red") {
 			return
 		}
-		// 守り側には車両エリアの代わりに、迎撃用の陣地を置く。レーダーと土のう
-		inner(-23, 0, -34, -6, 0, -18, "Gray Concrete")
-		inner(-18, 1, -30, -14, 2, -26, "White Concrete")
-		inner(-16, 3, -28, -16, 7, -28, "Block of Iron")
-		inner(-16, 8, -31, -16, 11, -25, "White Concrete")
-		inner(-15, 9, -29, -15, 10, -27, "Block of Iron")
+		// 守り側の兵舎の北には、迎撃用の陣地を置く。レーダーと土のう
+		const radar = at(inner, 0, -36)
+		radar(-23, 0, -34, -6, 0, -18, "Gray Concrete")
+		radar(-18, 1, -30, -14, 2, -26, "White Concrete")
+		radar(-16, 3, -28, -16, 7, -28, "Block of Iron")
+		radar(-16, 8, -31, -16, 11, -25, "White Concrete")
+		radar(-15, 9, -29, -15, 10, -27, "Block of Iron")
 		for (const z of [-33, -23]) {
-			sandbags(inner, -7, z, -7, z + 4)
+			sandbags(radar, -7, z, -7, z + 4)
 		}
-		inner(-22, 1, -21, -20, 2, -20, "Crate")
-		inner(-11, 1, -33, -10, 1, -32, "Hollow Crate")
+		radar(-22, 1, -21, -20, 2, -20, "Crate")
+		radar(-11, 1, -33, -10, 1, -32, "Hollow Crate")
 	}
 
-	// 砲台の土台。mg は、正面が大きく開いた屋根付きのトーチカにする。bottom はその下の地面
+	// 砲台の土台。aa と at は低い砲座、mg は、正面が大きく開いた屋根付きのトーチカにする。bottom はその下の地面
 	const gunBase = ({ type, pos, face }, bottom) => {
 		const [x, y, z] = pos
 		const [fx, , fz] = face || [-1, 0, 0]
 		// a は正面へ、b は横へのずれ
 		const put = (a1, y1, b1, a2, y2, b2, block) => fill(x + fx * a1 + fz * b1, y + y1, z + fz * a1 + fx * b1, x + fx * a2 + fz * b2, y + y2, z + fz * a2 + fx * b2, block)
 		if (type !== "mg") {
-			fill(x - 1, bottom + 1, z - 1, x + 1, y, z + 1, "Gray Concrete")
+			// 砲座。左右を土のうで囲み、正面と後ろは開けておく
+			fill(x - 2, bottom + 1, z - 2, x + 2, y, z + 2, "Gray Concrete")
+			fill(x - 1, y, z - 1, x + 1, y, z + 1, "Rocky Dirt")
+			for (const b of [-2, 2]) {
+				put(-1, 1, b, 1, 1, b, SANDBAG)
+			}
 			return
 		}
 		fill(x - 2, bottom + 1, z - 2, x + 2, y, z + 2, "Stone Bricks")
@@ -3580,136 +3610,198 @@ const createHqPlan = () => {
 		put(nx, ny, nz, nx, ny, nz, "White Concrete")
 		// 丘の手前の塹壕。戦車も越えられる深さにする
 		for (const [z1, z2] of [[-34, -22], [-18, -6]]) {
-			fill(-71, 0, z1, -70, 0, z2, "Air")
-			sandbags(fill, -69, z1 + 2, -69, z1 + 6)
+			fill(-107, 0, z1, -106, 0, z2, "Air")
+			sandbags(fill, -105, z1 + 2, -105, z1 + 6)
 		}
 	}
 
 	// 第2拠点 : 防衛要塞。壁に囲まれた高い台で、四方に門がある
 	const fortress = () => {
 		const [x1, z1, x2, z2] = [-6, 1, 22, 27]
-		const [cx, y, cz] = fort.pos
-		fill(x1, low.y + 1, z1, x2, y - 1, z2, "Stone Bricks")
-		fill(x1, y, z1, x2, y, z2, "Smooth Stone")
-		circle(fill, cx, cz, fort.radius, y, "Stone Bricks")
-		walls(fill, x1, y + 1, z1, x2, y + 3, z2, "Stone Bricks")
-		weatherAll(x1, low.y + 1, z1, x2, y + 3, z2, OLD_BRICKS, 26)
+		const [, y, cz] = fort.pos
+		const cx = 8
+		const dx = fort.pos[0] - cx // ここの x は、旗が x = 8 にあるものとして書く
+		const put = at(fill, dx, 0)
+		put(x1, low.y + 1, z1, x2, y - 1, z2, "Stone Bricks")
+		put(x1, y, z1, x2, y, z2, "Smooth Stone")
+		circle(put, cx, cz, fort.radius, y, "Stone Bricks")
+		walls(put, x1, y + 1, z1, x2, y + 3, z2, "Stone Bricks")
+		weatherAll(x1 + dx, low.y + 1, z1, x2 + dx, y + 3, z2, OLD_BRICKS, 26)
 		// 銃眼
 		for (let x = x1 + 6; x <= x2 - 6; x += 3) {
-			fill(x, y + 2, z1, x, y + 2, z1, "Air")
-			fill(x, y + 2, z2, x, y + 2, z2, "Air")
+			put(x, y + 2, z1, x, y + 2, z1, "Air")
+			put(x, y + 2, z2, x, y + 2, z2, "Air")
 		}
 		for (let z = z1 + 6; z <= z2 - 6; z += 3) {
-			fill(x1, y + 2, z, x1, y + 2, z, "Air")
-			fill(x2, y + 2, z, x2, y + 2, z, "Air")
+			put(x1, y + 2, z, x1, y + 2, z, "Air")
+			put(x2, y + 2, z, x2, y + 2, z, "Air")
 		}
 		// 門と、外の段。西の門は戦車も通れる
-		fill(x1 - 6, low.y + 1, 10, x1 - 1, low.y + 1, 18, "Gravel")
-		fill(x1 - 3, low.y + 2, 10, x1 - 1, y, 18, "Gravel")
-		fill(x1, y + 1, 10, x1, y + 3, 18, "Air")
-		fill(x2 + 1, low.y + 1, 11, x2 + 2, low.y + 1, 17, "Stone Bricks")
-		fill(x2 + 1, low.y + 2, 11, x2 + 1, y, 17, "Stone Bricks")
-		fill(x2, y + 1, 11, x2, y + 3, 17, "Air")
+		put(x1 - 6, low.y + 1, 10, x1 - 1, low.y + 1, 18, "Gravel")
+		put(x1 - 3, low.y + 2, 10, x1 - 1, y, 18, "Gravel")
+		put(x1, y + 1, 10, x1, y + 3, 18, "Air")
+		put(x2 + 1, low.y + 1, 11, x2 + 2, low.y + 1, 17, "Stone Bricks")
+		put(x2 + 1, low.y + 2, 11, x2 + 1, y, 17, "Stone Bricks")
+		put(x2, y + 1, 11, x2, y + 3, 17, "Air")
 		for (const [edge, out] of [[z1, -1], [z2, 1]]) {
-			fill(6, low.y + 1, edge + out * 2, 10, low.y + 1, edge + out, "Stone Bricks")
-			fill(6, low.y + 2, edge + out, 10, y, edge + out, "Stone Bricks")
-			fill(6, y + 1, edge, 10, y + 3, edge, "Air")
+			put(6, low.y + 1, edge + out * 2, 10, low.y + 1, edge + out, "Stone Bricks")
+			put(6, low.y + 2, edge + out, 10, y, edge + out, "Stone Bricks")
+			put(6, y + 1, edge, 10, y + 3, edge, "Air")
 		}
 		// 四隅の塔。上に砲台があり、中から階段で上る
 		for (const [tx, tz] of [[x1, z1], [x2 - 4, z1], [x1, z2 - 4], [x2 - 4, z2 - 4]]) {
-			fill(tx, y + 1, tz, tx + 4, y + 3, tz + 4, "Light Gray Concrete")
+			put(tx, y + 1, tz, tx + 4, y + 3, tz + 4, "Light Gray Concrete")
 		}
 		for (const [x, z] of [[x1, z1], [x1, z1 + 4], [x2, z1], [x2, z1 + 4]]) {
-			fill(x, y + 4, z, x, y + 4, z, SANDBAG)
+			put(x, y + 4, z, x, y + 4, z, SANDBAG)
 		}
-		fort.guns.filter(({ type }) => type === "mg").forEach((gun) => gunBase(gun, y))
+		fort.guns.forEach((gun) => gunBase(gun, y + (gun.type === "mg" ? 0 : 2)))
 		for (const step of [-1, 0, 1]) {
-			stairs(fill, 1, y + 1, 3 + step, -1, 0, 3, "Stone Bricks")
-			stairs(fill, 1, y + 1, 25 + step, -1, 0, 3, "Stone Bricks")
-			stairs(fill, 15, y + 1, 3 + step, 1, 0, 3, "Stone Bricks")
-			stairs(fill, 20 + step, y + 1, 20, 0, 1, 3, "Stone Bricks")
+			stairs(put, 1, y + 1, 3 + step, -1, 0, 3, "Stone Bricks")
+			stairs(put, 1, y + 1, 25 + step, -1, 0, 3, "Stone Bricks")
+			stairs(put, 15, y + 1, 3 + step, 1, 0, 3, "Stone Bricks")
+			stairs(put, 20 + step, y + 1, 20, 0, 1, 3, "Stone Bricks")
 		}
 		// 中の遮蔽物
-		sandbags(fill, 2, 12, 2, 16, y + 1)
-		sandbags(fill, 14, 12, 14, 16, y + 1)
-		sandbags(fill, 5, 9, 8, 9, y + 1)
-		sandbags(fill, 8, 19, 11, 19, y + 1)
-		fill(-4, y + 1, 7, -3, y + 2, 7, "Crate")
-		fill(-4, y + 1, 20, -4, y + 1, 21, "Hollow Crate")
-		fill(19, y + 1, 8, 20, y + 2, 8, "Crate")
-		fill(14, y + 1, 25, 15, y + 1, 25, "Crate")
+		sandbags(put, 2, 12, 2, 16, y + 1)
+		sandbags(put, 14, 12, 14, 16, y + 1)
+		sandbags(put, 5, 9, 8, 9, y + 1)
+		sandbags(put, 8, 19, 11, 19, y + 1)
+		put(-4, y + 1, 7, -3, y + 2, 7, "Crate")
+		put(-4, y + 1, 20, -4, y + 1, 21, "Hollow Crate")
+		put(19, y + 1, 8, 20, y + 2, 8, "Crate")
+		put(14, y + 1, 25, 15, y + 1, 25, "Crate")
 		fill(fort.pos[0] + fort.npc[0], y, cz + fort.npc[2], fort.pos[0] + fort.npc[0], y, cz + fort.npc[2], "White Concrete")
 	}
 
 	// 第3拠点 : 司令部。黒曜石を挟んだ厚い屋根があり、爆撃だけでは落とせない
 	const headquarters = () => {
 		const [x1, z1, x2, z2] = [50, -12, 74, 12]
-		const [cx, y, cz] = bunker.pos
+		const [, y, cz] = bunker.pos
+		const cx = 62
+		const dx = bunker.pos[0] - cx // ここの x は、旗が x = 62 にあるものとして書く
+		const put = at(fill, dx, 0)
 		const roof = y + 8
-		fill(x1, high.y + 1, z1, x2, y, z2, "Smooth Stone")
-		circle(fill, cx, cz, bunker.radius, y, "Light Gray Concrete")
-		walls(fill, x1, y + 1, z1, x2, roof - 1, z2, "Gray Concrete")
-		weatherAll(x1, high.y + 1, z1, x2, roof - 2, z2, ["Light Gray Concrete", "Smooth Andesite", "Smooth Stone"], 22)
-		walls(fill, x1, roof - 1, z1, x2, roof - 1, z2, "Blue Concrete")
-		fill(x1, roof, z1, x2, roof, z2, "Obsidian")
-		fill(x1, roof + 1, z1, x2, roof + 1, z2, "Gray Concrete")
-		walls(fill, x1, roof + 2, z1, x2, roof + 2, z2, SANDBAG)
+		put(x1, high.y + 1, z1, x2, y, z2, "Smooth Stone")
+		circle(put, cx, cz, bunker.radius, y, "Light Gray Concrete")
+		walls(put, x1, y + 1, z1, x2, roof - 1, z2, "Gray Concrete")
+		weatherAll(x1 + dx, high.y + 1, z1, x2 + dx, roof - 2, z2, ["Light Gray Concrete", "Smooth Andesite", "Smooth Stone"], 22)
+		walls(put, x1, roof - 1, z1, x2, roof - 1, z2, "Blue Concrete")
+		put(x1, roof, z1, x2, roof, z2, "Obsidian")
+		put(x1, roof + 1, z1, x2, roof + 1, z2, "Gray Concrete")
+		walls(put, x1, roof + 2, z1, x2, roof + 2, z2, SANDBAG)
 		// 銃眼
 		for (const x of [53, 65, 69]) {
-			fill(x, y + 2, z1, x + 1, y + 2, z1, "Air")
+			put(x, y + 2, z1, x + 1, y + 2, z1, "Air")
 		}
 		for (const x of [53, 57, 67]) {
-			fill(x, y + 2, z2, x + 1, y + 2, z2, "Air")
+			put(x, y + 2, z2, x + 1, y + 2, z2, "Air")
 		}
 		for (const z of [-9, -6, 5, 8]) {
-			fill(x1, y + 2, z, x1, y + 2, z + 1, "Air")
-			fill(x2, y + 2, z, x2, y + 2, z + 1, "Air")
+			put(x1, y + 2, z, x1, y + 2, z + 1, "Air")
+			put(x2, y + 2, z, x2, y + 2, z + 1, "Air")
 		}
 		// 四方の入口と、外の段
 		for (const [x, out] of [[x1, -1], [x2, 1]]) {
-			fill(x, y + 1, -2, x, y + 3, 2, "Air")
-			fill(x + out, high.y + 1, -2, x + out * 2, high.y + 1, 2, "Stone Bricks")
-			fill(x + out, y, -2, x + out, y, 2, "Stone Bricks")
+			put(x, y + 1, -2, x, y + 3, 2, "Air")
+			put(x + out, high.y + 1, -2, x + out * 2, high.y + 1, 2, "Stone Bricks")
+			put(x + out, y, -2, x + out, y, 2, "Stone Bricks")
 		}
 		for (const [z, out, x] of [[z1, -1, 56], [z2, 1, 61]]) {
-			fill(x, y + 1, z, x + 3, y + 3, z, "Air")
-			fill(x, high.y + 1, z + out, x + 3, high.y + 1, z + out * 2, "Stone Bricks")
-			fill(x, y, z + out, x + 3, y, z + out, "Stone Bricks")
+			put(x, y + 1, z, x + 3, y + 3, z, "Air")
+			put(x, high.y + 1, z + out, x + 3, high.y + 1, z + out * 2, "Stone Bricks")
+			put(x, y, z + out, x + 3, y, z + out, "Stone Bricks")
 		}
 		// 柱・仕切り・荷物
 		for (const x of [57, 67]) {
 			for (const z of [-6, 6]) {
-				fill(x, y + 1, z, x, roof - 1, z, "Block of Iron")
-				fill(x, roof - 1, z + Math.sign(z), x, roof - 1, z + Math.sign(z), "Glow Lamp")
+				put(x, y + 1, z, x, roof - 1, z, "Block of Iron")
+				put(x, roof - 1, z + Math.sign(z), x, roof - 1, z + Math.sign(z), "Glow Lamp")
 			}
 		}
 		for (const z of [-11, 8]) {
-			fill(54, y + 1, z, 54, y + 3, z + 3, "Stone Bricks")
-			fill(70, y + 1, z, 70, y + 3, z + 3, "Stone Bricks")
+			put(54, y + 1, z, 54, y + 3, z + 3, "Stone Bricks")
+			put(70, y + 1, z, 70, y + 3, z + 3, "Stone Bricks")
 		}
-		sandbags(fill, 55, -2, 55, 2, y + 1)
-		sandbags(fill, 69, -2, 69, 2, y + 1)
-		sandbags(fill, 60, -7, 64, -7, y + 1)
-		sandbags(fill, 60, 7, 64, 7, y + 1)
-		fill(52, y + 1, -10, 53, y + 2, -10, "Crate")
-		fill(52, y + 1, 10, 52, y + 1, 11, "Hollow Crate")
-		fill(66, y + 1, 10, 67, y + 1, 10, "Crate")
-		fill(65, y + 1, -10, 66, y + 1, -9, "Blue Concrete")
-		fill(cx + bunker.npc[0], y, cz + bunker.npc[2], cx + bunker.npc[0], y, cz + bunker.npc[2], "White Concrete")
+		sandbags(put, 55, -2, 55, 2, y + 1)
+		sandbags(put, 69, -2, 69, 2, y + 1)
+		sandbags(put, 60, -7, 64, -7, y + 1)
+		sandbags(put, 60, 7, 64, 7, y + 1)
+		put(52, y + 1, -10, 53, y + 2, -10, "Crate")
+		put(52, y + 1, 10, 52, y + 1, 11, "Hollow Crate")
+		put(66, y + 1, 10, 67, y + 1, 10, "Crate")
+		put(65, y + 1, -10, 66, y + 1, -9, "Blue Concrete")
+		fill(bunker.pos[0] + bunker.npc[0], y, cz + bunker.npc[2], bunker.pos[0] + bunker.npc[0], y, cz + bunker.npc[2], "White Concrete")
 		// 屋上へ上がる、北の外階段
 		for (const z of [z1 - 2, z1 - 1]) {
-			stairs(fill, 64, high.y + 1, z, 1, 0, 11, "Stone Bricks")
+			stairs(put, 64, high.y + 1, z, 1, 0, 11, "Stone Bricks")
 		}
-		fill(73, roof + 2, z1, 74, roof + 2, z1, "Air")
+		put(73, roof + 2, z1, 74, roof + 2, z1, "Air")
 		bunker.guns.forEach((gun) => gunBase(gun, gun.pos[1] > roof ? roof + 1 : high.y))
 		// 屋上の通信塔
-		fill(53, roof + 2, 8, 53, roof + 11, 8, "Block of Iron")
-		fill(52, roof + 6, 8, 54, roof + 6, 8, "White Concrete")
-		fill(53, roof + 12, 8, 53, roof + 13, 8, "Red Concrete")
+		put(53, roof + 2, 8, 53, roof + 11, 8, "Block of Iron")
+		put(52, roof + 6, 8, 54, roof + 6, 8, "White Concrete")
+		put(53, roof + 12, 8, 53, roof + 13, 8, "Red Concrete")
 		// 前庭と裏庭の土のう
 		for (const [x, z] of [[47, -6], [47, 4], [78, -7], [78, 3]]) {
-			sandbags(fill, x, z, x, z + 3, high.y + 1)
+			sandbags(put, x, z, x, z + 3, high.y + 1)
 		}
+	}
+
+	// 前線の車両エリア。東側に、燃料と弾薬の置き場がある
+	const frontYards = () => {
+		for (const { yard } of points.filter((f) => f.yard)) {
+			const { x1, x2, z1, z2, y, npc } = yard
+			fill(x1, y, z1, x2, y, z2, "Gray Concrete")
+			for (const x of [x1, x2]) {
+				fill(x, y, z1, x, y, z2, "Yellow Concrete")
+			}
+			fill(npc[0] - 1, y, npc[2] - 1, npc[0] + 1, y, npc[2] + 1, "Smooth Stone")
+			fill(x2 + 2, y + 1, z1 + 3, x2 + 3, y + 2, z1 + 4, "Orange Concrete")
+			fill(x2 + 2, y + 1, z1 + 6, x2 + 3, y + 1, z1 + 9, "Crate")
+			sandbags(fill, x2 + 2, z2 - 6, x2 + 2, z2 - 2, y + 1)
+		}
+		// 第1拠点の守り側が出てくる宿営地
+		fill(-23, 0, -37, -12, 0, -26, "Rocky Dirt")
+		sandbags(fill, -25, -35, -25, -28)
+		fill(-13, 1, -38, -10, 2, -38, "Crate")
+		for (const z of [-46, -24]) {
+			fill(-22, 1, z, -13, 2, z, "Green Wool")
+			fill(-22, 3, z, -13, 3, z + 3, "Green Wool")
+			fill(-22, 1, z + 3, -22, 2, z + 3, "Barkless Pine Log")
+			fill(-13, 1, z + 3, -13, 2, z + 3, "Barkless Pine Log")
+		}
+	}
+
+	// 広い平地に置く物を、道や陣地と重ならない所へ散らす。[種類, 数, 大きさ, 置く物を作る関数]
+	const dress = ({ x1, x2, y, items: counts }) => {
+		const used = []
+		const area = { mounds: [], sandbags: [], rocks: [], trucks: [], wrecks: [], deadTrees: [], pines: [], trees: [], containers: [], houses: [] }
+		const kinds = [
+			["houses", 6, (x, z) => [x - 5, z - 5, x + 5, z + 4, between(1, 2), pick2(["Bricks", "White Concrete", "Brown Concrete"], random), random() < 0.6]],
+			["mounds", 11, (x, z) => [x, z, between(8, 10), between(2, 3)]],
+			["containers", 5, (x, z) => [x - 4, z - 1, pick2(["Green Concrete", "Gray Concrete", "Blue Concrete"], random), random() < 0.4 ? "Orange Concrete" : ""]],
+			["wrecks", 5, (x, z) => [x - 3, z - 2]],
+			["trucks", 4, (x, z) => [x - 3, z - 1]],
+			["pines", 3, (x, z) => [x, z, between(8, 10)]],
+			["trees", 3, (x, z) => [x, z]],
+			["deadTrees", 2, (x, z) => [x, z, between(4, 6)]],
+			["sandbags", 3, (x, z) => [x - 2, z]],
+			["rocks", 2, (x, z) => [x - 1, z - 1]],
+		]
+		const low = ["mounds", "sandbags", "rocks", "trucks", "wrecks"] // 飛び立つ機体の通り道にも置ける物
+		for (const [kind, r, make] of kinds) {
+			for (let n = 0, made = 0; n < 500 && made < (counts[kind] || 0); n++) {
+				const [x, z] = [between(x1 + r, x2 - r), between(r - edge, edge - r)]
+				const inAirway = Math.abs(x) > 110 && z + r > 24 && z - r < 46 && !low.includes(kind)
+				if (!inAirway && isOpenGround(x, z, r) && !used.some(([ux, uz, ur]) => Math.max(Math.abs(x - ux), Math.abs(z - uz)) < r + ur + 2)) {
+					made++
+					used.push([x, z, r])
+					area[kind].push(make(x, z))
+				}
+			}
+		}
+		scatter(at(fill, 0, 0, y), area)
 	}
 
 	ground()
@@ -3724,9 +3816,8 @@ const createHqPlan = () => {
 	outpostHill()
 	fortress()
 	headquarters()
-	scatter(fill, HQ_AREAS.plain)
-	scatter(at(fill, 0, 0, low.y), HQ_AREAS.low)
-	scatter(at(fill, 0, 0, high.y), HQ_AREAS.high)
+	frontYards()
+	HQ_AREAS.forEach((area) => dress({ ...area, y: groundAt(area.x1) }))
 	points.forEach(flagStand)
 	return jobs
 }
@@ -3744,45 +3835,24 @@ const MUD = ["Dirt", "Rocky Dirt", "Messy Dirt", "Gravel"] // 前線の荒れた
 const DRY = ["Rocky Dirt", "Gravel", "Dirt"]
 const OLD_BRICKS = ["Cracked Stone Bricks", "Mossy Stone Bricks", "Messy Stone"]
 // 崖のうち、道が通っていて岩を置かない z の範囲。1段目と2段目
-const CLIFF_PATHS = [[[-44, -40], [10, 18], [29, 33], [40, 45]], [[-44, -40], [-24, -16], [-4, 4], [40, 45]]]
-// 砲弾の穴を作らない範囲 [x1, z1, x2, z2]。基地と出口、道、拠点、崖のふち、復活地点、奥の施設
+const CLIFF_PATHS = [
+	[[-84, -76], [-44, -40], [10, 18], [29, 33], [40, 45], [76, 84]],
+	[[-84, -76], [-44, -40], [-24, -16], [-4, 4], [40, 45], [76, 84]],
+]
+// 砲弾の穴や木などを置かない範囲 [x1, z1, x2, z2]。基地と出口、道、前線、拠点、車両エリア、崖のふち、復活地点、奥の施設
 const HQ_KEEP = [
-	[-140, -80, -112, 80], [-114, -36, -96, -14], [-114, 26, -80, 42], [-114, -6, -64, 6], [-90, 0, -80, 18], [-90, 6, -18, 18],
-	[-110, -58, -93, -44], [-92, -58, -86, 58], [-66, -42, -22, 2], [-36, 36, -28, 48], [-34, -80, -14, 80],
-	[-10, -3, 26, 31], [-18, 26, 28, 36], [-18, -26, 38, -14], [20, -80, 48, 80], [44, -26, 80, 18], [80, -58, 110, 10], [110, -80, 140, 80],
+	[-240, -125, -212, 125], [-214, -38, -180, 6], [-214, 26, -170, 42], [-214, -6, -102, 6], [-130, 0, -120, 18], [-130, 6, 14, 18],
+	[-189, -84, -170, -68], [-163, -104, -143, 104], [-110, -42, -58, 2], [-58, -48, -8, 6], [-4, -125, 18, 125],
+	[18, -3, 60, 36], [14, -26, 126, -14], [58, -18, 90, 12], [106, -125, 138, 125], [128, -28, 170, 18],
+	[174, -90, 210, 12], [174, 56, 210, 64], [180, -38, 214, 6], [186, 26, 214, 42], [210, -125, 240, 125],
 ]
 const OUTPOST_RADII = [20, 18, 16, 14]
-// 要塞の平地に置く物 [x, z]。書き方は FIELD と同じで、wrecks は戦車の残骸、deadTrees は枯れ木 [x, z, 高さ]。飛び立つ機体の通り道（z 26 から 44）には、高い物を置かない
-const HQ_AREAS = {
-	plain: {
-		sandbags: [[-70, -5], [-76, 5], [-62, 18], [-34, 29], [-64, 30], [-48, 36], [-28, -38], [-40, -44], [-33, 22], [-74, 28]],
-		rocks: [[-79, -41], [-64, 3], [-66, 20], [-22, -26], [-60, -46], [-28, 21], [-54, 28], [-74, -44]],
-		trucks: [[-56, 3], [-103, 22]],
-		wrecks: [[-71, -38], [-60, 26], [-100, -12]],
-		deadTrees: [[-80, -28, 5], [-96, -38, 6], [-73, -52, 5], [-84, -20, 4], [-94, 52, 5], [-72, 40, 6], [-57, -50, 5], [-28, 27, 4], [-37, -48, 6]],
-		pines: [[-104, -40, 8], [-70, 54, 9], [-62, 55, 8], [-52, 53, 10], [-44, 55, 8], [-33, 53, 9], [-65, -55, 9], [-52, -54, 8], [-42, -53, 10], [-34, -55, 8], [-27, 56, 9]],
-		trees: [[-79, -35], [-72, 20], [-48, 21], [-22, 23], [-50, -46], [-30, -46], [-23, 5], [-60, 47], [-40, 47], [-78, 47]],
-		containers: [[-80, 18, "Green Concrete", "Orange Concrete"], [-58, 20, "Blue Concrete"]],
-		houses: [[-44, 18, -35, 26, 1, "Bricks", true], [-108, 46, -98, 55, 2, "Bricks", true], [-73, -51, -64, -42, 2, "White Concrete", true]],
-	},
-	low: {
-		sandbags: [[-10, -12], [4, -13], [14, -9], [-6, -30], [14, -38], [25, -9], [27, 14], [0, 38], [14, 43]],
-		rocks: [[-8, -27], [18, -32], [27, 7], [-6, -47], [28, 21], [-16, 22], [6, -8], [-16, -7]],
-		trucks: [[6, -29]],
-		wrecks: [[-14, -36]],
-		pines: [[-12, -52, 9], [-2, -55, 8], [16, -53, 10], [29, -54, 8], [-13, 53, 8], [2, 54, 10], [15, 54, 8], [30, 53, 9]],
-		trees: [[-8, -38], [14, -28], [28, -32], [22, -47], [-8, 47], [8, 47], [24, 47], [31, 10]],
-		houses: [[2, -47, 11, -38, 1, "Bricks", true]],
-	},
-	high: {
-		sandbags: [[40, -30], [51, -32], [66, -24], [64, 21], [50, 20], [78, 14], [56, 36], [42, 32], [88, 14], [100, 18], [90, 48]],
-		pines: [[44, -54, 9], [54, -53, 8], [68, -55, 10], [50, 54, 9], [64, 53, 8], [74, 55, 10], [94, 54, 8], [102, 55, 9]],
-		trucks: [[100, 12], [88, 20]],
-		rocks: [[41, -38], [70, -33], [57, 23], [80, -26], [40, 22], [79, 20]],
-		trees: [[48, -44], [62, -46], [78, -38], [70, 22], [42, 47], [58, 47], [72, 47], [46, -27]],
-		containers: [[60, -40, "Green Concrete", "Blue Concrete"], [72, -47, "Gray Concrete"], [62, -30, "Orange Concrete"]],
-	},
-}
+// 要塞の平地 x1 から x2 に散らす物の数。mounds は戦車が車体を隠せる丘、wrecks は戦車の残骸
+const HQ_AREAS = [
+	{ x1: -208, x2: -6, items: { houses: 9, mounds: 12, containers: 4, wrecks: 7, trucks: 5, pines: 30, trees: 16, deadTrees: 20, sandbags: 26, rocks: 22 } },
+	{ x1: 18, x2: 106, items: { houses: 5, mounds: 6, containers: 6, wrecks: 4, trucks: 4, pines: 16, trees: 12, deadTrees: 6, sandbags: 16, rocks: 14 } },
+	{ x1: 138, x2: 208, items: { houses: 1, mounds: 3, containers: 7, wrecks: 1, trucks: 4, pines: 12, trees: 10, sandbags: 14, rocks: 8 } },
+]
 
 // ============================================================================
 // 13. 建築（数tickに分けて進める）
@@ -4258,7 +4328,7 @@ const COMMANDS = {
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
 		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
-		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます")
+		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
 		if (isAdmin(id)) {
 			say(id, "管理者: !buildwar here 足元に戦場を建築   !buildhq 攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える")
@@ -4665,7 +4735,7 @@ const TEXTS = {
 		// --- NPC ---
 		"次のモードに投票する": "Vote for the next mode", "KIT変更（兵科）": "Change Kit (Class)", "兵科を選ぶ": "Choose a class", "称号変更": "Change Title", "称号を選ぶ": "Choose a title",
 		"補給NPC（物資・兵科）": "Supply NPC (Supplies, Class)", "ブロックやアイテムを買う・兵科を選ぶ": "Buy blocks and items, or choose a class",
-		"航空機 出撃受付": "Aircraft Desk", "乗る機体を選ぶ": "Choose an aircraft", "戦車・車 出撃受付": "Tank and Car Desk", "乗る車両を選ぶ": "Choose a vehicle",
+		"航空機 出撃受付": "Aircraft Desk", "乗る機体を選ぶ": "Choose an aircraft", "前線 戦車・車 出撃受付": "Forward Vehicle Yard", "戦車・車 出撃受付": "Tank and Car Desk", "乗る車両を選ぶ": "Choose a vehicle",
 		"{0} 補給NPC": "{0} Supply NPC", "ブロックやアイテムを買う": "Buy blocks and items",
 		"{0}を占領すると、ここで物資を買えます": "Capture {0} to buy supplies here", "敵チームの補給NPCは使えません": "You cannot use the enemy's supply NPC",
 
@@ -4697,7 +4767,7 @@ const TEXTS = {
 		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
 		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view  H controls guide",
 		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
-		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave",
+		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave. Destroyed turrets do not come back",
 		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",
 		"管理者: !buildwar here 足元に戦場を建築   !buildhq 攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える": "Admin: !buildwar here builds the battlefield at your feet   !buildhq builds the HQ Assault fortress   !warstart starts now   !warend ends the match",
 	},

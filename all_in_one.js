@@ -252,6 +252,26 @@ const CLASSES = {
 		desc: "TAR-21、味方回復キット、食料12、スコップ、鉄防具。前線の味方を回復して拠点を守る",
 		items: [["TAR-21|RequiresAmmo"], ["Medkit", 1, "heal"], ["Steak", 6], ["Baked Potato", 6], ["Iron Spade"], ["Ammo", 64]],
 	},
+	gunner: {
+		name: "機関銃兵", icon: "GPMG", armor: IRON_ARMOR,
+		desc: "GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする",
+		items: [["GPMG|RequiresAmmo"], ["Steak", 3], ["Iron Spade"], ["Ammo", 160]],
+	},
+	breacher: {
+		name: "突入兵", icon: "Striker-12", armor: IRON_ARMOR,
+		desc: "Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。拠点の中や塹壕での近距離戦が得意",
+		items: [["Striker-12|RequiresAmmo"], ["Frag Grenade", 3], ["Smoke Grenade", 2], ["Steak", 4], ["Iron Spade"], ["Ammo", 64]],
+	},
+	scout: {
+		name: "偵察兵", icon: "Speed Potion", armor: LIGHT_ARMOR,
+		desc: "Mini Izu、移動速度ポーション2、発煙弾3、食料4、スコップ、軽装防具。すばやく回り込んで拠点を取る",
+		items: [["Mini Izu|RequiresAmmo"], ["Speed Potion", 2], ["Smoke Grenade", 3], ["Steak", 4], ["Iron Spade"], ["Ammo", 64]],
+	},
+	antitank: {
+		name: "対戦車兵", icon: "RPG", armor: IRON_ARMOR,
+		desc: "Block-19、RPG 8発、食料3、スコップ、鉄防具。戦車と航空機をねらう。歩兵との撃ち合いは苦手",
+		items: [["RPG", 8], ["Block-19|RequiresAmmo"], ["Steak", 3], ["Iron Spade"], ["Ammo", 48]],
+	},
 }
 const DEFAULT_CLASS = "assault"
 const SKILLS = {
@@ -4415,7 +4435,7 @@ const COMMANDS = {
 			chooseClass(id, key, now)
 		} else {
 			api.openShop(id, false, SHOP_CLASS)
-			say(id, "!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵）")
+			say(id, "!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵 5 機関銃兵 6 突入兵 7 偵察兵 8 対戦車兵）")
 		}
 	},
 	"!spawn": (id, now, word) => {
@@ -4684,7 +4704,11 @@ const TEXTS = {
 		"{0}。占領していない間は基地になる": "{0}. You spawn at base while your team does not hold it",
 
 		// --- 兵科 ---
-		"兵科": "Class", "突撃兵": "Assault", "工兵": "Engineer", "狙撃兵": "Sniper", "衛生兵": "Medic",
+		"兵科": "Class", "突撃兵": "Assault", "工兵": "Engineer", "狙撃兵": "Sniper", "衛生兵": "Medic", "機関銃兵": "Machine Gunner", "突入兵": "Breacher", "偵察兵": "Scout", "対戦車兵": "Anti-Tank",
+		"GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする": "GPMG, 160 ammo, 3 food, spade, iron armor. Pins enemies down with heavy fire",
+		"Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。拠点の中や塹壕での近距離戦が得意": "Striker-12, 3 grenades, 2 smoke grenades, 4 food, spade, iron armor. Strong up close inside points and trenches",
+		"Mini Izu、移動速度ポーション2、発煙弾3、食料4、スコップ、軽装防具。すばやく回り込んで拠点を取る": "Mini Izu, 2 speed potions, 3 smoke grenades, 4 food, spade, light armor. Flanks fast to capture points",
+		"Block-19、RPG 8発、食料3、スコップ、鉄防具。戦車と航空機をねらう。歩兵との撃ち合いは苦手": "Block-19, 8 RPGs, 3 food, spade, iron armor. Hunts tanks and aircraft but weak against infantry",
 		"AK-47、手りゅう弾2、食料4、スコップ、鉄防具。前線と拠点占領の主力": "AK-47, 2 grenades, 4 food, spade, iron armor. The main force for the front line and capturing points",
 		"MP40、RPG 4発、石ブロック32、スコップとつるはし、鉄防具。兵器の撃破と陣地づくり担当": "MP40, 4 RPG rockets, 32 stone, spade and pickaxe, iron armor. Destroys vehicles and builds defenses",
 		"AWP、M1911、食料3、スコップ、軽装防具。高台や遠くからの援護射撃担当": "AWP, M1911, 3 food, spade, light armor. Covers the team from high ground and long range",
@@ -4893,7 +4917,7 @@ const TEXTS = {
 		"もう試合中です": "A match is already running", "先に {0} で戦場を建築してください": "First build the battlefield with {0}", "いまは試合中ではありません": "No match is running",
 
 		// --- 命令の説明 ---
-		"!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵）": "You can also type a number, like !class 1 (1 Assault  2 Engineer  3 Sniper  4 Medic)",
+		"!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵 5 機関銃兵 6 突入兵 7 偵察兵 8 対戦車兵）": "You can also type a number, like !class 1 (1 Assault  2 Engineer  3 Sniper  4 Medic  5 Machine Gunner  6 Breacher  7 Scout  8 Anti-Tank)",
 		"!spawn auto / base でも選べます": "You can also type !spawn auto / base",
 		"!vote 1 のように番号でも投票できます（{0}）": "You can also vote by number, like !vote 1 ({0})", "1 {0}  2 {1}  3 {2}": "1 {0}  2 {1}  3 {2}",
 		"!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます": "!chat switches between all chat and team chat. You can also use the chat buttons",

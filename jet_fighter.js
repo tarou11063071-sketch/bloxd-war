@@ -49,7 +49,7 @@ const CFG = {
 	maxAltitude: 220, // これより上には上昇できない
 
 	// --- 機体 ---
-	jetHp: 240,
+	jetHp: 500,
 	jetScale: 1.4, // 機体の大きさ。操縦席に体が収まるよう 1.3 以上を推奨
 	incomingDamageMult: 1, // 乗員が受けるはずだったダメージを機体HPへ移すときの倍率
 	crashDamagePerSpeed: 0.8, // 地形衝突ダメージ = 衝突時の速度 x この値
@@ -102,7 +102,7 @@ const CFG = {
 
 	// --- 対地攻撃機（!jet attacker） ---
 	attacker: {
-		hp: 380,
+		hp: 550,
 		hoverSpeed: 4,
 		cruiseSpeed: 15,
 		afterburnerSpeed: 26,
@@ -130,12 +130,12 @@ const CFG = {
 	},
 
 	// --- 輸送機（!jet transport / !transport） ---
-	transport: { hp: 500, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
+	transport: { hp: 600, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
 
 	// --- 主力戦車（!tank） ---
 	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
 	tank: {
-		hp: 600, // 撃たれても自動では直らない
+		hp: 400, // 撃たれても自動では直らない
 		maxSpeed: 12,
 		reverseSpeed: 6,
 		accel: 9, // 1秒で増える速さ
@@ -171,7 +171,7 @@ const CFG = {
 
 	// --- 軽戦車（!tank light）。1人乗り。速いが、装甲と主砲は主力戦車より弱い ---
 	lightTank: {
-		hp: 350,
+		hp: 250,
 		maxSpeed: 17,
 		reverseSpeed: 7,
 		accel: 13,

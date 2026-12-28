@@ -753,9 +753,9 @@ mn(e,t);if(K(e)){api.openShop(e,true)}}]};onPlayerBoughtShopItem=(e,t,o)=>{const
 	// 視点。視点切替のスロットを選ぶたびに上から順に切り替わる（増減・並べ替えも可。先頭が最初の視点）
 	// zoom はカメラを後ろへ離す距離で、0 は一人称。lift は自機が照準に重ならないようカメラを上げる量
 	views: [
+		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
 		{ name: "標準", zoom: 18, lift: 4 },
 		{ name: "遠め", zoom: 28, lift: 6.5 },
-		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
 	],
 	hidePilot: true, // 移動中、ほかの人の画面でだけ乗員の体を隠す（通信の遅れで機体の外に見えるため）
 	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
@@ -857,7 +857,7 @@ const{type:n}=e;const a=e.crew.indexOf(null);const s=e.crew.length;if(a<0){je(t,
 name:o.name,amount:o.amount,attributes:o.attributes}:null)}for(const e of it){const o=Dt(()=>api.getClientOption(t,e),null);r.opts[e]=o===undefined?null:o}const l=rt.filter(e=>Dt(()=>api.getClientOption(t,e),false)===true);for(const t of l){r.opts[t]=true}xe(t,r);Dt(()=>api.exitPlayerVehicle(t));const c=!!Dt(()=>api.isMobile(t),false);const u=c&&i.mobileSlot!==undefined?i.mobileSlot:i.firstSlot
 ;const p={pid:t,jet:e,index:a,crew:i,backup:r,mobile:c,view:0,viewAt:0,weaponSlot:u,hudText:"",helpText:null,mobile:c,gunUntil:0,nextShotAt:0,barrel:1,leftUntil:0,exitAskedAt:0,keys:new Set,auto:false,link:yn(),bodyShown:null};e.crew[a]=p;mt.set(t,p);if(a===0){e.pilot=t;if(n.fixed){Object.assign(e,{state:"active",cannonReadyAt:Math.max(o+500,e.cannonReadyAt||0)})}else if(n.ground){Tn(e,o)}else{
 lo(e,o)}}$e(e);const f=Ne(p,e.center);const d=e.center[1]-n.parkedY*n.scale;const m=[f[0],Math.max(f[1]-Z,d+.1),f[2]];api.setPosition(t,m[0],m[1],m[2]);if(a===0&&!n.ground){e.neck=Ut(m,[0,Z,0],1);e.lastSeen=e.neck;Ke(e)}Dt(()=>api.setCameraDirection(t,Lt([e.forward[0],n.ground?0:.12,e.forward[2]],e.forward)));api.setClientOptions(t,{gravityMultiplier:0,fallDamage:false,airFrictionScale:0,
-airAccScale:0,inventoryItemsMoveable:false,maxPlayerZoom:Math.max(15,...i.views.map(t=>t.zoom)),airJumpCount:1e3,jumpAmount:1,customButtons:Re(t,pt(n,a)),...Object.fromEntries(l.map(t=>[t,false]))});io(t,i);api.setSelectedInventorySlotI(t,u);bt.set(t,{at:o,slot:u});Dt(()=>api.setPlayerPose(t,i.exposed?"standing":"sitting"));co(p,(Mt.get(t)||{})[i.viewSet]||0);if(!Ue(p)){Ve(p,true)}uo(p,false)
+airAccScale:0,inventoryItemsMoveable:false,maxPlayerZoom:Math.max(15,...i.views.map(t=>t.zoom)),airJumpCount:1e3,jumpAmount:1,customButtons:Re(t,pt(n,a)),...Object.fromEntries(l.map(t=>[t,false]))});io(t,i);api.setSelectedInventorySlotI(t,u);bt.set(t,{at:o,slot:u});Dt(()=>api.setPlayerPose(t,i.exposed?"standing":"sitting"));co(p,(Mt.get(t)||{})[i.viewSet]||0);Ve(p,!Ue(p));uo(p,false)
 ;i.guide.forEach(e=>je(t,e));for(const o of De(e)){if(o!==p){je(o.pid,`${api.getEntityName(t)} が乗りました（${De(e).length}/${s}）`);Dt(()=>api.playSound(o.pid,"carDoorClose",.5,1))}}};const io=(t,e)=>e.tools.forEach((e,o)=>api.setItemSlot(t,o,e.item,1,{customDisplayName:Re(t,e.name),customDescription:Re(t,e.desc),customAttributes:{jetTool:o+1}}));globalThis.refreshRideTexts=t=>{const e=mt.get(t);if(e){
 e.hudText="";e.helpText=null;api.setClientOption(t,"customButtons",Re(t,pt(e.jet.type,e.index)));io(t,e.crew)}};const ro=(t,e,o,n)=>{Ze(t);t.audio=Dt(()=>{const a=t.center;const s=api.attemptCreateAudioEntity(a[0],a[1],a[2],e,o,{refDistance:10,maxHearDist:90,rate:n});return s===null||s===undefined?null:me(s)},null)};const lo=(t,e)=>{const{modes:o,waitForCrew:n}=t.type;Object.assign(t,{
 state:"active",hold:!!n,mode:0,throttle:0,height:Infinity,cruising:false,recoverUntil:0,speed:0,side:0,climb:0,roll:0,lead:[0,0,0],ahead:[0,0,0],delayMs:CFG.leadMs?Math.max(0,CFG.leadMs-CFG.renderDelayMs):150,order:[0,0,0],orders:[],flow:1,lift:{y:0,sent:0,total:0,count:0},braking:false,boostAt:0,liftOffAt:e+300,takeoffUntil:e+1300,graceUntil:e+2e3,invulnUntil:0,blockedTicks:0,missileReadyAt:0,

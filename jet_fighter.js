@@ -217,9 +217,9 @@ const CFG = {
 	// 視点。視点切替のスロットを選ぶたびに上から順に切り替わる（増減・並べ替えも可。先頭が最初の視点）
 	// zoom はカメラを後ろへ離す距離で、0 は一人称。lift は自機が照準に重ならないようカメラを上げる量
 	views: [
+		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
 		{ name: "標準", zoom: 18, lift: 4 },
 		{ name: "遠め", zoom: 28, lift: 6.5 },
-		{ name: "コックピット", zoom: 0, lift: 0 }, // 自分の機体は自分にだけ見えなくなる
 	],
 	hidePilot: true, // 移動中、ほかの人の画面でだけ乗員の体を隠す（通信の遅れで機体の外に見えるため）
 	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
@@ -1414,9 +1414,7 @@ const boardJet = (pid, jet, now) => {
 	altInput.set(pid, { at: now, slot: firstSlot })
 	safe(() => api.setPlayerPose(pid, crew.exposed ? "standing" : "sitting"))
 	setView(m, (lastView.get(pid) || {})[crew.viewSet] || 0)
-	if (!isCockpit(m)) {
-		showJetTo(m, true)
-	}
+	showJetTo(m, !isCockpit(m))
 	showBody(m, false)
 	crew.guide.forEach((line) => say(pid, line))
 	for (const other of crewOf(jet)) {

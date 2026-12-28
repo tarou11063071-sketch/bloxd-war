@@ -135,7 +135,7 @@ const CFG = {
 	// --- 主力戦車（!tank） ---
 	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
 	tank: {
-		hp: 400, // 撃たれても自動では直らない
+		hp: 500, // 撃たれても自動では直らない
 		maxSpeed: 12,
 		reverseSpeed: 6,
 		accel: 9, // 1秒で増える速さ
@@ -171,7 +171,7 @@ const CFG = {
 
 	// --- 軽戦車（!tank light）。1人乗り。速いが、装甲と主砲は主力戦車より弱い ---
 	lightTank: {
-		hp: 250,
+		hp: 320,
 		maxSpeed: 17,
 		reverseSpeed: 7,
 		accel: 13,

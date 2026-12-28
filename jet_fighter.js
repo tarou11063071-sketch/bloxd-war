@@ -884,6 +884,7 @@ const deleteEntity = (id, isAudio) => {
 		return
 	}
 	partJet.delete(id)
+	askWar("dropWarLabel", id)
 	safe(() => (isAudio ? api.deleteAudioEntity(id) : api.deleteMeshEntity(id)))
 	liveEntities.delete(id)
 	entitiesDirty = true
@@ -997,7 +998,16 @@ const resetPilotLook = (pid) => {
 // ============================================================================
 // 6. 機体
 // ============================================================================
-const say = (pid, text, color) => safe(() => api.sendMessage(pid, text, { color: color || "#9fd8ff" }))
+// MODERN WARFARE があれば、見る人が選んだ言語に置き換える。訳は最後の TEXTS にある
+const localize = (pid, value) => (typeof globalThis.localizeWar === "function" ? globalThis.localizeWar(pid, value) : value)
+const setPrompt = (id, text) => {
+	if (typeof globalThis.setWarLabel === "function") {
+		globalThis.setWarLabel(id, "interactionPrompt", text)
+	} else {
+		api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", text, true)
+	}
+}
+const say = (pid, text, color) => safe(() => api.sendMessage(pid, localize(pid, text), { color: color || "#9fd8ff" }))
 const crewOf = (jet) => jet.crew.filter(Boolean)
 
 const partOpts = (jet, index, tint) => {
@@ -1049,7 +1059,7 @@ const setPartInteraction = (jet, id) => {
 		api.setTargetedPlayerSettingForEveryone(id, "canAttack", jet.state !== "wreck", true)
 		api.setTargetedPlayerSettingForEveryone(id, "interactable", open, true)
 		if (open) {
-			api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", jet.type.noun + (jet.type.fixed ? "を使う" : "に乗る"), true)
+			setPrompt(id, jet.type.noun + (jet.type.fixed ? "を使う" : "に乗る"))
 		}
 		for (const m of crewOf(jet)) {
 			api.setOtherEntitySettings(m.pid, id, { canAttack: false, interactable: false })
@@ -1349,16 +1359,10 @@ const boardJet = (pid, jet, now) => {
 		maxPlayerZoom: Math.max(15, ...crew.views.map((view) => view.zoom)),
 		airJumpCount: 1000, // 空中でもジャンプキーを受け取るため
 		jumpAmount: 1,
-		customButtons: buttonsFor(type, index),
+		customButtons: localize(pid, buttonsFor(type, index)),
 		...Object.fromEntries(turnOff.map((key) => [key, false])),
 	})
-	crew.tools.forEach((tool, i) =>
-		api.setItemSlot(pid, i, tool.item, 1, {
-			customDisplayName: tool.name,
-			customDescription: tool.desc,
-			customAttributes: { jetTool: i + 1 },
-		}),
-	)
+	giveTools(pid, crew)
 	api.setSelectedInventorySlotI(pid, firstSlot)
 	altInput.set(pid, { at: now, slot: firstSlot })
 	safe(() => api.setPlayerPose(pid, crew.exposed ? "standing" : "sitting"))
@@ -1373,6 +1377,23 @@ const boardJet = (pid, jet, now) => {
 			say(other.pid, `${api.getEntityName(pid)} が乗りました（${crewOf(jet).length}/${total}）`)
 			safe(() => api.playSound(other.pid, "carDoorClose", 0.5, 1))
 		}
+	}
+}
+const giveTools = (pid, crew) =>
+	crew.tools.forEach((tool, i) =>
+		api.setItemSlot(pid, i, tool.item, 1, {
+			customDisplayName: localize(pid, tool.name),
+			customDescription: localize(pid, tool.desc),
+			customAttributes: { jetTool: i + 1 },
+		}),
+	)
+// 乗っている間に言語を選び直した人の、ボタンとアイテムと右側の表示を書き直す
+globalThis.refreshRideTexts = (pid) => {
+	const m = riders.get(pid)
+	if (m) {
+		m.hudText = ""
+		api.setClientOption(pid, "customButtons", localize(pid, buttonsFor(m.jet.type, m.index)))
+		giveTools(pid, m.crew)
 	}
 }
 const startEngine = (jet, name, volume, rate) => {
@@ -1499,8 +1520,8 @@ const startGlide = (m, now) => {
 	gliders.set(pid, { startedAt: now, until: now + CFG.gliderMaxMs, opts: backup.opts, slots: kept })
 	safe(() => {
 		api.setItemSlot(pid, 0, CFG.gliderItem, null, {
-			customDisplayName: index === 0 ? "脱出用グライダー" : "降下用グライダー",
-			customDescription: "持っている間、見ている方向へ滑空する。着地すると消える",
+			customDisplayName: localize(pid, index === 0 ? "脱出用グライダー" : "降下用グライダー"),
+			customDescription: localize(pid, "持っている間、見ている方向へ滑空する。着地すると消える"),
 			customAttributes: { jetTool: 99 },
 		})
 		api.setSelectedInventorySlotI(pid, 0)
@@ -2305,7 +2326,7 @@ const pressKey = (m, key, now) => {
 	} else if (m.index === 0 && !jet.type.ground && isAirborne(jet) && now - m.exitAskedAt > 2500) {
 		// 空中で操縦席を離れると機体を失うので、押し間違いを防ぐ
 		m.exitAskedAt = now
-		api.sendFlyingMiddleMessage(pid, [{ str: "もう一度押すと、機体を捨てて脱出します", style: { color: "#ffcf6b" } }], 100, 2000)
+		api.sendFlyingMiddleMessage(pid, localize(pid, [{ str: "もう一度押すと、機体を捨てて脱出します", style: { color: "#ffcf6b" } }]), 100, 2000)
 	} else {
 		leaveJet(pid, now)
 	}
@@ -2496,7 +2517,7 @@ const keepInWar = (jet, seen, want, now) => {
 	}
 	if (held && now >= (jet.wallNoticeAt || 0)) {
 		jet.wallNoticeAt = now + 1500
-		safe(() => api.sendFlyingMiddleMessage(jet.pilot, [{ str: "ここから先は戦場の外です。向きを変えてください", style: { color: "#ff8f8f" } }], 100, 1200))
+		safe(() => api.sendFlyingMiddleMessage(jet.pilot, localize(jet.pilot, [{ str: "ここから先は戦場の外です。向きを変えてください", style: { color: "#ff8f8f" } }]), 100, 1200))
 	}
 }
 
@@ -3127,7 +3148,7 @@ const updateHud = (m, now) => {
 		m.hudText = key
 		api.setClientOption(
 			pid, "RightInfoText",
-			rows.map(([str, color], i) => ({ str: str + (i < rows.length - 1 ? "\n" : ""), style: { color } })),
+			rows.map(([str, color], i) => ({ str: localize(pid, str) + (i < rows.length - 1 ? "\n" : ""), style: { color } })),
 		)
 	}
 }
@@ -3599,4 +3620,118 @@ onPlayerDropItem = mark((playerId, x, y, z, itemName, itemAmount, fromIdx) => {
 	}
 	return prevDrop(playerId, x, y, z, itemName, itemAmount, fromIdx)
 })
+
+// ============================================================================
+// 15. 訳
+// ============================================================================
+// 日本語の文章 -> 訳。書き方は modern_warfare.js の TEXTS と同じ。日本語の文章を直したときは、ここも直す
+const TEXTS = {
+	en: {
+		// --- 乗り物と席 ---
+		"ステルス戦闘機": "Stealth Fighter", "戦闘機": "Fighter Jet", "対地攻撃機": "Attack Jet", "輸送機": "Transport Plane", "主力戦車": "Main Battle Tank", "戦車": "Tank", "軽戦車": "Light Tank",
+		"対空砲": "Anti-Air Gun", "対戦車砲": "Anti-Tank Gun", "重機関銃": "Heavy Machine Gun", "機体": "Aircraft",
+		"操縦士": "The pilot", "乗客": "A passenger", "操縦手兼砲手": "The driver", "車長兼副砲手": "The commander", "射手": "The gunner",
+		"{0}に乗る": "Board {0}", "{0}を使う": "Use {0}",
+
+		// --- 視点とボタン ---
+		"標準": "Standard", "遠め": "Far", "照準器": "Gunsight", "コックピット": "Cockpit",
+		"前へ": "Forward", "後ろへ": "Backward", "加速": "Faster", "減速": "Slower", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
+		"フレア": "Flares", "スモーク": "Smoke",
+
+		// --- 操縦アイテム ---
+		"スロットル切替": "Throttle", "右クリックするたびに、低速・巡航・全速を切り替える。W と S でも調整できる": "Right-click to cycle slow, cruise and full speed. W and S also adjust it",
+		"バルカン機銃": "Vulcan Gun", "右クリック長押しで連射": "Hold right-click for automatic fire",
+		"空対地ミサイル": "Air-to-Ground Missile", "ブロックや敵に当たると爆発": "Explodes when it hits a block or an enemy",
+		"少しの間ダメージを軽減": "Reduces damage for a short time",
+		"緊急脱出": "Eject", "機体から脱出し、グライダーで降りる": "Eject from the aircraft and glide down",
+		"爆弾": "Bomb", "進む勢いのまま落ちる。長押しで連続投下": "Falls with your momentum. Hold to drop several",
+		"選ぶだけで視点が切り替わり、元の武器に戻る": "Select it to change the view, then you return to your weapon",
+		"選ぶだけで視点が切り替わり、元のスロットに戻る": "Select it to change the view, then you return to your slot",
+		"降車": "Exit Tank", "戦車から降りる": "Leave the tank",
+		"30mmガトリング砲": "30mm Gatling Gun", "右クリック長押しで超高速連射。戦車に大ダメージ": "Hold right-click for very rapid fire. Heavy damage to tanks",
+		"対戦車ミサイル": "Anti-Tank Missile", "戦車に特効のミサイル": "Extra damage to tanks",
+		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する": "Sets off a series of blasts over a wide area",
+		"空挺降下": "Airdrop", "機体から飛び降り、グライダーで滑空する": "Jump out and glide down",
+		"120mm榴弾砲": "120mm Cannon", "主砲。着弾すると爆発する。わずかに落ちながら飛ぶ": "Main gun. Explodes on impact. The shell drops slightly in flight",
+		"同軸機銃": "Coaxial Machine Gun", "スモークランチャー": "Smoke Launcher", "煙を張り、少しの間ダメージを軽減": "Lays smoke and reduces damage for a short time",
+		"12.7mm重機関銃": "12.7mm Machine Gun", "右クリック長押しで連射。見ている方向へ全周を撃てる": "Hold right-click for automatic fire in any direction you look",
+		"75mm速射砲": "75mm Rapid Cannon", "主砲。威力は低めだが、装填が早い": "Main gun. Lower damage but fast reloads",
+		"砲台を離れる": "Leave Turret", "砲台から降りる。砲台はその場に残り、味方がまた使える": "Leave the turret. It stays here for teammates to use",
+		"35mm対空機関砲": "35mm Anti-Air Cannon", "右クリック長押しで連射。航空機に大ダメージ": "Hold right-click for automatic fire. Heavy damage to aircraft",
+		"右クリックで発射。戦車に大ダメージ。装填に4秒かかる": "Right-click to fire. Heavy damage to tanks. Reloads in 4 seconds",
+		"脱出用グライダー": "Escape Glider", "降下用グライダー": "Drop Glider", "持っている間、見ている方向へ滑空する。着地すると消える": "Glides where you look while held. Disappears when you land",
+
+		// --- 乗ったときの案内 ---
+		"W 加速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降。機首は見ている方向へ向きます": "W faster  S slower / stop  A/D strafe  Space up  Shift down. The nose follows where you look",
+		"W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります": "W/A/S/D drive relative to where you look. A and D turn that way, S backs up",
+		"ステルス戦闘機に搭乗しました。{0}": "You are flying the Stealth Fighter. {0}",
+		"左クリック 機銃   右クリック ミサイル   R フレア   V 視点   F 降りる   6キーで爆弾に持ち替え": "Left-click gun   Right-click missile   R flares   V view   F exit   Key 6 switches to bombs",
+		"対地攻撃機に搭乗しました。{0}": "You are flying the Attack Jet. {0}",
+		"左クリック ガトリング砲   右クリック 対戦車ミサイル   R フレア   V 視点   F 降りる   6キーでクラスター爆弾に持ち替え": "Left-click gatling gun   Right-click anti-tank missile   R flares   V view   F exit   Key 6 switches to cluster bombs",
+		"輸送機の操縦席に乗りました。仲間が乗るのを待ち、W かジャンプキーで離陸します。{0}": "You are piloting the Transport Plane. Wait for teammates to board, then take off with W or jump. {0}",
+		"R フレア   V 視点   F 降りる。着地して止まると、また仲間を乗せられます": "R flares   V view   F exit. Land and stop to pick up teammates again",
+		"輸送機に乗りました。F キーで、いつでも飛び降りてグライダーで滑空できます。V で視点切替": "You boarded the Transport Plane. Press F at any time to jump out and glide. V changes the view",
+		"戦車の操縦席に乗りました。{0}": "You are driving the Tank. {0}",
+		"左クリック 主砲   右クリック 機銃   R スモーク   V 視点   F 降りる": "Left-click cannon   Right-click machine gun   R smoke   V view   F exit",
+		"戦車の車長席に乗りました。クリック長押しで、見ている方向へ重機関銃を撃てます。V 視点   F 降りる": "You are in the commander's seat. Hold click to fire the heavy machine gun where you look. V view   F exit",
+		"軽戦車に乗りました。{0}": "You are driving the Light Tank. {0}",
+		"左クリック 速射砲   右クリック 機銃   R スモーク   V 視点   F 降りる": "Left-click rapid cannon   Right-click machine gun   R smoke   V view   F exit",
+		"対空砲につきました。飛んでいる敵機に照準を合わせ、クリック長押しで連射します。V 視点   F 離れる": "You are on the Anti-Air Gun. Aim at enemy aircraft and hold click to fire. V view   F leave",
+		"対戦車砲につきました。敵の戦車に照準を合わせ、クリックで撃ちます。装填に時間がかかります。V 視点   F 離れる": "You are on the Anti-Tank Gun. Aim at enemy tanks and click to fire. Reloading takes a while. V view   F leave",
+		"重機関銃につきました。銃眼から、クリック長押しで連射します。V 視点   F 離れる": "You are on the Heavy Machine Gun. Hold click to fire through the slit. V view   F leave",
+
+		// --- 召喚と乗り降り ---
+		"すでに搭乗中です。降りるには !eject": "You are already in a vehicle. Type !eject to leave",
+		"少し待ってから召喚してください": "Wait a moment before summoning again",
+		"ワールド内の{0}が上限に達しています": "The world limit has been reached: {0}",
+		"あなたが出した{0}を、味方が使っています": "A teammate is using the vehicle you deployed: {0}",
+		"今は{0}を出撃できません": "You cannot deploy this right now: {0}",
+		"出撃する場所がふさがっています。前の車両がどくまで待ってください": "The deploy area is blocked. Wait until the vehicle there moves",
+		"ここには{0}を出せる広さがありません。平らな開けた場所で使ってください": "Not enough room here for: {0}. Use a flat, open area",
+		"メッシュの上限に達しているため召喚できません": "Cannot summon: the mesh limit has been reached",
+		"{0}を召喚しました。機体を右クリック、または近くでもう一度 {1} で搭乗": "{0} deployed. Right-click it, or type {1} again nearby, to get in",
+		"満員です（{0}）": "It is full ({0})",
+		"動いている{0}には乗れません。止まってもらってから乗ってください": "You cannot board while it is moving ({0}). Ask the driver to stop",
+		"{0} が乗りました（{1}）": "{0} got in ({1})",
+		"機体を離れました。グライダーで見ている方向へ滑空できます": "You left the aircraft. Glide where you look",
+		"{0}から降りました": "You left: {0}", "{0}から離れました": "You left: {0}",
+		"空挺降下。グライダーで見ている方向へ滑空できます。着地すると自動で片付きます": "Airdrop! Glide where you look. The glider is removed when you land",
+		"輸送機から降りました": "You left the Transport Plane",
+		"{0} が降下しました（残り {1}）": "{0} jumped out ({1} left)",
+		"緊急脱出しました。グライダーで見ている方向へ滑空できます": "You ejected. Glide where you look",
+		"降機しました。機体は格納されました": "You got out. The aircraft was stored", "降機しました": "You got out",
+		"{0}が降りました。操縦するには、一度降りてから乗り直してください": "{0} got out. To take control, exit and board again",
+		"離陸します（搭乗 {0}）。W で加速します": "Taking off ({0} aboard). Press W to speed up",
+		"自動前進を始めます。見ている方向へ曲がります。もう一度ジャンプキーで止まります": "Auto-drive on. It steers where you look. Press jump again to stop",
+		"自動前進を止めました": "Auto-drive off",
+		"もう一度押すと、機体を捨てて脱出します": "Press again to abandon the aircraft and eject",
+		"ここから先は戦場の外です。向きを変えてください": "This is the edge of the battlefield. Turn around",
+		"衝突しました。向きを変えて W で進めます": "You crashed. Turn and press W to move on",
+		"!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機": "!jet stealth Stealth Fighter   !jet attacker Attack Jet   !jet transport Transport Plane",
+		"!tank 主力戦車   !tank light 軽戦車": "!tank Main Battle Tank   !tank light Light Tank",
+		"乗り物や砲台に乗っていません": "You are not in a vehicle or turret",
+		"敵チームの{0}は使えません": "You cannot use the enemy's {0}", "敵チームの{0}には乗れません": "You cannot board the enemy's {0}",
+
+		// --- 戦闘 ---
+		"{0}が破壊されました": "{0} destroyed",
+		"敵の{0}を破壊しました": "You destroyed an enemy {0}", "敵の{0}を撃破しました": "You destroyed an enemy {0}", "敵機を撃墜しました": "You shot down an enemy aircraft",
+		"無人の{0}を破壊しました": "You destroyed an empty {0}",
+		"同時に飛ばせるミサイルと爆弾の上限に達しています": "Too many missiles and bombs are in the air",
+		"{0}再装填中 残り {1#}秒": "{0} reloading: {1}s", "{0}を装填中 残り {1#}秒": "{0} loading: {1}s", "{0}準備中 残り {1#}秒": "{0} recharging: {1}s",
+		"{0}を使い切りました。地面の近くで停止すると補給できます": "Out of ammo: {0}. Stop near the ground to resupply",
+
+		// --- 右側の表示 ---
+		"主砲": "Main Gun", "ミサイル": "Missile",
+		"低速": "Slow", "巡航": "Cruise", "全速": "Full speed", "搭乗待ち": "Boarding", "減速中": "Slowing", "停止中": "Stopped",
+		"{0}  READY": "{0}  READY", "{0}CT  READY": "{0} CD  READY", "{0}  {1#}秒": "{0}  {1}s", "{0}CT  {1#}秒": "{0} CD  {1}s", "{0}CT  作動中": "{0}  ACTIVE",
+		"{0}HP  {1#} / {2#}": "{0} HP  {1} / {2}", "{0}  残り {1#} / {2#}": "{0}  {1} / {2} left",
+		"搭乗人数  {0}人": "Aboard  {0}", "乗員  {0}人": "Crew  {0}",
+		"速度  {0#}  {1}": "Speed  {0}  {1}", "速度  {0#} / {1#}": "Speed  {0} / {1}", "速度  {0#} / {1#}  ブレーキ": "Speed  {0} / {1}  Brake", "速度  {0#} / {1#}  自動前進": "Speed  {0} / {1}  Auto-drive",
+		"加速  Wキー": "Speed up  W key", "高度  {0#}": "Altitude  {0}", "視点  {0}": "View  {0}",
+		"空挺降下  Fキー": "Airdrop  F key", "離陸  Wキー": "Take off  W key", "空挺降下  乗客 {0#}人が降下できます": "Airdrop  {0} passenger(s) ready",
+		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "離れる  Fキー": "Leave  F key",
+		"35mm対空機関砲  航空機に特効": "35mm Anti-Air Cannon  strong vs aircraft", "重機関銃  歩兵の足止め向け": "Heavy Machine Gun  strong vs infantry",
+	},
+}
+globalThis.getWarVehicleTexts = (lang) => TEXTS[lang] || {}
 })()

@@ -11,6 +11,7 @@
 // 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
 //          爆発や採掘で壊れた戦場は自動で直り、試合が終わると全部元どおりになる
 // 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !chat 全体・チームチャットの切替   !warhelp 一覧
+// 言語   : !lang で日本語と英語を切り替える。Bキーのショップでも選べ、選んだ言語は人ごとに保存される
 // 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !buildhq 要塞を建築
 //          !warstart すぐ開始   !warend 試合を終える
 // ============================================================================
@@ -19,6 +20,7 @@
 // 1. 設定
 // ============================================================================
 const CFG = {
+	language: "ja", // まだ言語を選んでいない人に出す言語（ja 日本語 / en 英語）
 	mode: "conquest", // だれも投票しなかったときのモード（conquest / deathmatch / hq_assault）
 
 	// --- 管理者 ---
@@ -314,11 +316,13 @@ const SHOP_VOTE = "warVote"
 const SHOP_TITLE = "warTitle"
 const SHOP_SORTIE = "warSortie"
 const SHOP_SPAWN = "warSpawn"
+const SHOP_LANG = "warLang"
 const ARROW_ID = "warFlag"
 const DB_FIELDS = { coins: "war_coins", wins: "war_wins", kills: "war_kills", captures: "war_captures", vehicles: "war_vehicles" }
 const DB_CLASS = "war_class"
 const DB_TITLE = "war_title" // いま名乗っている称号
 const DB_TITLES = "war_titles" // コインで解放した称号
+const DB_LANG = "war_lang" // 選んだ言語。選ぶまでは保存しない
 const DB_ENTITIES = "warEntities"
 
 // ============================================================================
@@ -379,7 +383,115 @@ const flatDistance = (a, b) => Math.hypot(a[0] - b[0], a[2] - b[2])
 const clock = (sec) => Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0")
 const styled = (str, color) => ({ str, style: { color } })
 
-const say = (id, text, color) => safe(() => api.sendMessage(id, text, { color: color || "#d8e4ee" }))
+// --- 言語 ---
+// 文章はすべて日本語で組み立て、画面に出す直前に、見る人の言語へ置き換える。訳は最後の TEXTS にまとめてある
+const LANGS = {
+	ja: { name: "日本語", icon: "fa-solid fa-globe", desc: "画面とチャットの案内を日本語で表示します" },
+	en: { name: "English", icon: "fa-solid fa-globe", desc: "Show menus and messages in English" },
+}
+const JAPANESE = /[\u3040-\u30ff\u4e00-\u9fff]/
+const langOf = (id) => {
+	const profile = profiles.get(id)
+	return (profile && profile.lang) || CFG.language
+}
+// 訳の見出しの {0} は何にでも、{0#} は数にだけ当てはまる。文字の多い見出しから順に試す
+const dictionaries = new Map()
+const createDictionary = (texts) => {
+	const dictionary = { exact: new Map(), patterns: [], done: new Map() }
+	for (const [from, to] of Object.entries(texts)) {
+		const parts = from.split(/\{\d#?\}/)
+		if (parts.length === 1) {
+			dictionary.exact.set(from, to)
+			continue
+		}
+		const holes = from.match(/\{\d#?\}/g)
+		const literal = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+		const source = parts.map((part, i) => literal(part) + (i < holes.length ? (holes[i].includes("#") ? "(-?\\d[\\d.,]*)" : "([^]+?)") : "")).join("")
+		dictionary.patterns.push({ test: new RegExp("^" + source + "$"), start: parts[0], to, weight: parts.join("").length })
+	}
+	dictionary.patterns.sort((a, b) => b.weight - a.weight)
+	return dictionary
+}
+const dictionaryOf = (lang) => {
+	if (!dictionaries.has(lang)) {
+		// 兵器コードの訳は、兵器コードの側にある
+		const vehicleTexts = typeof globalThis.getWarVehicleTexts === "function" ? globalThis.getWarVehicleTexts(lang) : {}
+		dictionaries.set(lang, createDictionary({ ...vehicleTexts, ...TEXTS[lang] }))
+	}
+	return dictionaries.get(lang)
+}
+const translateText = (lang, text) => {
+	if (lang === "ja" || !JAPANESE.test(text)) {
+		return text
+	}
+	const { exact, patterns, done } = dictionaryOf(lang)
+	if (done.has(text)) {
+		return done.get(text)
+	}
+	const core = text.trim()
+	const at = text.indexOf(core)
+	let result = exact.get(core)
+	for (let i = 0; result === undefined && i < patterns.length; i++) {
+		const { test, start, to } = patterns[i]
+		const found = core.startsWith(start) && core.match(test)
+		if (found) {
+			result = to.replace(/\{(\d)\}/g, (_, n) => translateText(lang, found[Number(n) + 1]))
+		}
+	}
+	const out = result === undefined ? text : text.slice(0, at) + result + text.slice(at + core.length)
+	if (done.size > 800) {
+		done.clear() // 残り時間などで増え続けないようにする
+	}
+	done.set(text, out)
+	return out
+}
+// 文字だけでなく、色の付いた文や設定のまとまりも、中の文字を全部置き換える
+const translate = (lang, value) => {
+	if (typeof value === "string") {
+		return translateText(lang, value)
+	}
+	if (lang === "ja" || !value || typeof value !== "object") {
+		return value
+	}
+	return Array.isArray(value)
+		? value.map((item) => translate(lang, item))
+		: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, translate(lang, item)]))
+}
+const localize = (id, value) => translate(langOf(id), value)
+
+// 名札や「右クリックで乗る」などの、ほかの人にも見える文字。見る人の言語に合わせて、別々に送る
+const labels = new Map() // エンティティID -> { 設定の名前: { value, extra } }
+const sendLabel = (viewer, target, key, { value, extra }) =>
+	safe(() => api.setOtherEntitySetting(viewer, target, key, extra && langOf(viewer) === CFG.language ? null : localize(viewer, value)))
+const otherLanguageViewers = () => api.getPlayerIds().filter((id) => langOf(id) !== CFG.language)
+const setLabel = (target, key, value) => {
+	const label = { value, extra: false }
+	labels.set(target, { ...labels.get(target), [key]: label })
+	api.setTargetedPlayerSettingForEveryone(target, key, translate(CFG.language, value), true)
+	otherLanguageViewers().forEach((viewer) => sendLabel(viewer, target, key, label))
+}
+// 標準の言語の人には要らず、ほかの言語の人にだけ重ねて送る文字
+const setExtraLabel = (target, key, value) => {
+	const label = { value, extra: true }
+	labels.set(target, { ...labels.get(target), [key]: label })
+	otherLanguageViewers().forEach((viewer) => sendLabel(viewer, target, key, label))
+}
+const showLabelsTo = (viewer) =>
+	labels.forEach((settings, target) => Object.entries(settings).forEach(([key, label]) => sendLabel(viewer, target, key, label)))
+// 兵器コードから使う関数
+globalThis.localizeWar = localize
+globalThis.setWarLabel = setLabel
+globalThis.dropWarLabel = (target) => labels.delete(target)
+
+const say = (id, text, color) => safe(() => api.sendMessage(id, localize(id, text), { color: color || "#d8e4ee" }))
+const sayAll = (text, color) => {
+	if (otherLanguageViewers().length === 0) {
+		api.broadcastMessage(translate(CFG.language, text), { color })
+	} else {
+		api.getPlayerIds().forEach((id) => say(id, text, color))
+	}
+}
+const flash = (id, text, color, ms) => api.sendFlyingMiddleMessage(id, [styled(localize(id, text), color)], 100, ms)
 const playing = () => match.phase === "playing"
 const teamMembers = (team) => api.getPlayerIds().filter((id) => teamOf[id] === team)
 const isAdmin = (id) =>
@@ -387,10 +499,10 @@ const isAdmin = (id) =>
 	(CFG.ownerIsAdmin && !!api.ownerDbId && api.getPlayerDbId(id) === api.ownerDbId)
 
 const announce = (text, color, sound) => {
-	api.broadcastMessage(text, { color })
+	sayAll(text, color)
 	for (const id of api.getPlayerIds()) {
 		safe(() => {
-			api.sendFlyingMiddleMessage(id, [styled(text, color)], 100, 2500)
+			flash(id, text, color, 2500)
 			if (sound) {
 				api.playSound(id, sound, 0.7, 1)
 			}
@@ -486,6 +598,7 @@ const loadProfile = (id) => {
 		classId: has(CLASSES, savedClass) ? savedClass : DEFAULT_CLASS,
 		title: has(TITLES, savedTitle) ? savedTitle : DEFAULT_TITLE,
 		boughtTitles: text(DB_TITLES).split(",").filter((key) => has(TITLES, key)),
+		lang: has(LANGS, text(DB_LANG)) ? text(DB_LANG) : null, // 自分で選んだ言語
 		spawn: "auto",
 		roundKills: 0,
 		roundCaptures: 0,
@@ -519,6 +632,9 @@ const saveProfile = (id) => {
 	safe(() => {
 		for (const [stat, key] of Object.entries(DB_FIELDS)) {
 			api.setPlayerDbValue(id, key, profile[stat])
+		}
+		if (profile.lang) {
+			api.setPlayerDbValue(id, DB_LANG, profile.lang)
 		}
 		api.setPlayerDbValue(id, DB_CLASS, profile.classId)
 		api.setPlayerDbValue(id, DB_TITLE, profile.title)
@@ -566,7 +682,7 @@ const updateNameTag = (id) =>
 		const set = (key, value) => api.setTargetedPlayerSettingForEveryone(id, key, value, true)
 		set("nameColour", team ? team.nameColour : "default")
 		set("colorInLobbyLeaderboard", team ? team.color : "")
-		set("nameTagInfo", team ? {
+		setLabel(id, "nameTagInfo", team ? {
 			backgroundColor: team.tagColor,
 			content: [styled(`[${team.short}] ${api.getEntityName(id)}`, team.color)],
 			subtitle: [styled(name, color), styled("  " + CLASSES[classId].name, "#e8e8e8")],
@@ -596,9 +712,9 @@ const shuffled = (list) => {
 // ============================================================================
 // 6. 兵科・装備・スキル
 // ============================================================================
-const skillAttributes = (skill) => ({
-	customDisplayName: SKILLS[skill].name,
-	customDescription: SKILLS[skill].desc,
+const skillAttributes = (id, skill) => ({
+	customDisplayName: localize(id, SKILLS[skill].name),
+	customDescription: localize(id, SKILLS[skill].desc),
 	customAttributes: { warSkill: skill },
 })
 // スキルのアイテムが、本来の使い方で消費されてしまったときに戻す
@@ -606,7 +722,17 @@ const restoreSkillItem = (id) => {
 	const { armed } = profileOf(id)
 	const [item, amount, skill] = (armed && CLASSES[armed].items.find((entry) => entry[2])) || []
 	if (skill && !inVehicle(id) && api.getInventoryItemAmount(id, item) === 0) {
-		api.giveItem(id, item, amount, skillAttributes(skill))
+		api.giveItem(id, item, amount, skillAttributes(id, skill))
+	}
+}
+// 言語を選び直したとき、持っているスキルのアイテムの名前も書き直す
+const renameSkillItem = (id) => {
+	for (let slot = 0; slot < ARMOR_SLOT; slot++) {
+		const item = api.getItemSlot(id, slot)
+		const skill = item && item.attributes && item.attributes.customAttributes && item.attributes.customAttributes.warSkill
+		if (has(SKILLS, skill)) {
+			api.setItemSlot(id, slot, item.name, item.amount, skillAttributes(id, skill))
+		}
 	}
 }
 // 兵科の装備に、その名前の物がいくつ入っているか
@@ -633,7 +759,7 @@ const equip = (id) => {
 	stashSupplies(id)
 	api.clearInventory(id)
 	kit.items.forEach(([item, amount, skill], slot) => {
-		api.setItemSlot(id, slot, item, amount === undefined ? null : amount, skill ? skillAttributes(skill) : {})
+		api.setItemSlot(id, slot, item, amount === undefined ? null : amount, skill ? skillAttributes(id, skill) : {})
 		// 重ねられないアイテムは、足りない分を空きスロットへ入れる
 		const missing = amount > 1 ? amount - api.getInventoryItemAmount(id, item) : 0
 		if (missing > 0) {
@@ -721,7 +847,7 @@ const useSkill = (id, skill, now) => {
 	}
 	healEffect(center)
 	api.broadcastSound("levelup", 0.6, 1.4, { playerIdOrPos: center, maxHearDist: 30, refDistance: 8 })
-	api.applyEffect(id, "回復キット準備中", CFG.heal.cooldownSec * 1000, { icon: "Healing Pulse", displayName: "回復キット準備中" })
+	api.applyEffect(id, "回復キット準備中", CFG.heal.cooldownSec * 1000, { icon: "Healing Pulse", displayName: localize(id, "回復キット準備中") })
 	if (healed > 0) {
 		addStats(id, { coins: CFG.coins.heal * healed })
 	}
@@ -748,7 +874,7 @@ const buySupply = (id, key) => {
 	const { name, item, amount, price, keep } = SUPPLIES[key]
 	const tell = (text, color) => {
 		say(id, text, color)
-		safe(() => api.sendOverShopInfo(id, text))
+		safe(() => api.sendOverShopInfo(id, localize(id, text)))
 	}
 	if (!playing() || !teamOf[id] || !api.isAlive(id) || spectators.has(id)) {
 		tell("物資は、試合中に補給NPCのそばで買えます", "#ffcf6b")
@@ -832,17 +958,26 @@ const removeOldShopItems = () => {
 		}
 	}
 }
+const shopTexts = [] // 商品の文字の控え。言語を選んだ人へ、訳して送り直す
+const showShopTexts = (id) => {
+	for (const { key, texts, items } of shopTexts) {
+		safe(() => api.configureShopCategoryForPlayer(id, key, localize(id, texts)))
+		items.forEach(([itemKey, itemTexts]) => safe(() => api.updateShopItemForPlayer(id, key, itemKey, localize(id, itemTexts))))
+	}
+}
 const createShops = () => {
 	removeOldShopItems()
 	const supplies = Object.fromEntries(Object.entries(SUPPLIES).map(([key, item]) =>
 		[key, { ...item, icon: item.item, name: item.amount > 1 ? `${item.name} ${item.amount}個` : item.name }]))
 	const addCategory = (key, title, description, sortPriority, entries, buyButtonText) => {
-		api.configureShopCategory(key, { customTitle: title, description, sortPriority, autoSelectCategory: key === SHOP_CLASS })
-		Object.entries(entries).forEach(([itemKey, item], i) =>
-			api.createShopItem(key, itemKey, {
-				image: item.icon, customTitle: item.name, description: item.desc || "", buyButtonText: buyButtonText || `${item.price}コイン`, canBuy: true, sortPriority: 100 - i,
-			}),
-		)
+		const texts = { customTitle: title, description }
+		api.configureShopCategory(key, { ...translate(CFG.language, texts), sortPriority, autoSelectCategory: key === SHOP_CLASS })
+		const items = Object.entries(entries).map(([itemKey, item], i) => {
+			const itemTexts = { customTitle: item.name, description: item.desc || "", buyButtonText: buyButtonText || `${item.price}コイン` }
+			api.createShopItem(key, itemKey, { image: item.icon, ...translate(CFG.language, itemTexts), canBuy: true, sortPriority: 100 - i })
+			return [itemKey, itemTexts]
+		})
+		shopTexts.push({ key, texts, items })
 	}
 	addCategory(SHOP_CLASS, "兵科", "選んだ兵科の装備（KIT）が、復活するたびに配られます", 6, CLASSES, "選ぶ")
 	addCategory(SHOP_SUPPLY, "物資", "試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります", 5, supplies)
@@ -850,11 +985,12 @@ const createShops = () => {
 	addCategory(SHOP_TITLE, "称号", "名札とランキングに出る称号を選びます", 3, TITLES, "名乗る")
 	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます", 2, SORTIES, "出撃")
 	addCategory(SHOP_SPAWN, "出撃地点", "復活する場所を選びます", 1, SPAWN_CHOICES, "選ぶ")
+	addCategory(SHOP_LANG, "Language / 言語", "Choose your language. 表示する言語を選びます", 0, LANGS, "選ぶ")
 }
 const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 	for (const key of Object.keys(entries)) {
 		safe(() => api.updateShopItemForPlayer(id, category, key, {
-			isSelected: key === chosen, buyButtonText: key === chosen ? "選択中" : offText,
+			isSelected: key === chosen, buyButtonText: localize(id, key === chosen ? "選択中" : offText),
 		}))
 	}
 }
@@ -1184,10 +1320,12 @@ let mode = MODES.conquest
 
 // --- モード投票 ---
 const voteCount = (key) => [...votes.values()].filter((vote) => vote === key).length
-const showVotes = () => {
+const showVotes = (viewers = otherLanguageViewers()) => {
 	for (const [key, info] of Object.entries(MODES)) {
 		const state = isModeOpen(key) || !isReady() ? `いま${voteCount(key)}票` : "まだ選べません。管理者が !buildhq で要塞を建築すると遊べます"
-		safe(() => api.updateShopItem(SHOP_VOTE, key, { description: `${info.desc}（${state}）` }))
+		const texts = { description: `${info.desc}（${state}）` }
+		safe(() => api.updateShopItem(SHOP_VOTE, key, translate(CFG.language, texts)))
+		viewers.forEach((id) => safe(() => api.updateShopItemForPlayer(id, SHOP_VOTE, key, localize(id, texts))))
 	}
 }
 const castVote = (id, key) => {
@@ -1413,7 +1551,7 @@ const deploy = (id, now) => {
 	profile.dead = false
 	profile.shieldUntil = now + CFG.spawnShieldSec * 1000
 	api.setClientOption(id, "invincible", true)
-	safe(() => api.applyEffect(id, "出撃シールド", CFG.spawnShieldSec * 1000, { icon: "HealthShield", displayName: "出撃シールド" }))
+	safe(() => api.applyEffect(id, "出撃シールド", CFG.spawnShieldSec * 1000, { icon: "HealthShield", displayName: localize(id, "出撃シールド") }))
 	safe(() => api.setCameraDirection(id, facingEnemy(teamOf[id])))
 }
 const endShield = (id) => {
@@ -1494,11 +1632,11 @@ const endMatch = (winner, now) => {
 	repairStage()
 	saveAll()
 	announce(match.result, winner === "draw" ? NEUTRAL.color : TEAMS[winner].color, "levelup")
-	api.broadcastMessage(mode.score(), { color: "#d8e4ee" })
+	sayAll(mode.score(), "#d8e4ee")
 	const best = api.getPlayerIds().filter((id) => teamOf[id])
 		.map((id) => ({ name: api.getEntityName(id), ...profileOf(id) }))
 		.sort((a, b) => b.roundKills + b.roundCaptures * 2 - a.roundKills - a.roundCaptures * 2).slice(0, 3)
-	best.forEach((p, i) => api.broadcastMessage(`${i + 1}位 ${p.name}  キル ${p.roundKills}  占領 ${p.roundCaptures}`, { color: "#ffd27a" }))
+	best.forEach((p, i) => sayAll(`${i + 1}位 ${p.name}  キル ${p.roundKills}  占領 ${p.roundCaptures}`, "#ffd27a"))
 }
 
 const returnToLobby = () => {
@@ -1590,7 +1728,7 @@ const holdInside = (id, now) => {
 	const profile = profileOf(id)
 	if (now >= (profile.wallNoticeAt || 0)) {
 		profile.wallNoticeAt = now + 1500
-		api.sendFlyingMiddleMessage(id, [styled("ここから先は戦場の外です", "#ff8f8f")], 100, 1200)
+		flash(id, "ここから先は戦場の外です", "#ff8f8f", 1200)
 	}
 }
 const holdAllInside = (now) => {
@@ -1613,7 +1751,7 @@ const checkArea = (id, now) => {
 	}
 	const left = CFG.outOfAreaSec - Math.floor((now - profile.outSince) / 1000)
 	if (left > 0 && !isBelowField(pos)) {
-		api.sendFlyingMiddleMessage(id, [styled(`戦闘区域に戻ってください 残り${left}秒`, "#ff8f8f")], 100, 900)
+		flash(id, `戦闘区域に戻ってください 残り${left}秒`, "#ff8f8f", 900)
 		return
 	}
 	callVehicle("leaveVehicle", id)
@@ -2298,7 +2436,7 @@ const show = (id, key, value, send) => {
 	const text = JSON.stringify(value)
 	if (shown[key] !== text) {
 		shown[key] = text
-		send(value)
+		send(localize(id, value))
 	}
 }
 const showOption = (id, option, value) => show(id, option, value, (v) => api.setClientOption(id, option, v))
@@ -2406,8 +2544,8 @@ const switchChat = (id, word) => {
 const routeChat = (id) => {
 	const channel = chatChannelOf(id)
 	const { label, color } = chatInfo(channel)
-	const tag = { prefixContent: [[styled(`[${label}] `, color)]] }
-	return Object.fromEntries(api.getPlayerIds().map((other) => [other, channel === "all" || teamOf[other] === channel ? tag : false]))
+	const tagFor = (other) => ({ prefixContent: [[styled(localize(other, `[${label}] `), color)]] })
+	return Object.fromEntries(api.getPlayerIds().map((other) => [other, channel === "all" || teamOf[other] === channel ? tagFor(other) : false]))
 }
 const updateScreen = (id, now) => {
 	const profile = profileOf(id)
@@ -2440,7 +2578,7 @@ const updateScreen = (id, now) => {
 		kills: team ? profile.roundKills : profile.kills, captures: team ? profile.roundCaptures : profile.captures,
 		wins: profile.wins, coins: profile.coins,
 	}
-	show(id, "board", values, (v) => api.setTargetedPlayerSettingForEveryone(id, "lobbyLeaderboardValues", v, true))
+	show(id, "board", values, () => setLabel(id, "lobbyLeaderboardValues", values))
 	showTitleShop(id)
 }
 
@@ -2479,6 +2617,7 @@ const deleteNpc = (npc) => {
 	npc.id = null
 	if (id !== null) {
 		npcsDirty = true
+		labels.delete(id)
 		safe(() => api.deleteMeshEntity(id))
 	}
 }
@@ -2493,7 +2632,7 @@ const updateNpcs = (now) => {
 			continue
 		}
 		npc.retryAt = now + 5000
-		const id = api.attemptCreateMeshEntity("Person", { size: 1, pose: "standing", textures: { head: npc.head || "general" } }, npc.name)
+		const id = api.attemptCreateMeshEntity("Person", { size: 1, pose: "standing", textures: { head: npc.head || "general" } }, translate(CFG.language, npc.name))
 		if (id === null || id === undefined) {
 			continue
 		}
@@ -2505,7 +2644,8 @@ const updateNpcs = (now) => {
 		api.setEntityRotation(id, 0, Math.atan2(npc.face[0], npc.face[2]), 0)
 		api.setTargetedPlayerSettingForEveryone(id, "canAttack", false, true)
 		api.setTargetedPlayerSettingForEveryone(id, "interactable", true, true)
-		api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", npc.prompt, true)
+		setLabel(id, "interactionPrompt", npc.prompt)
+		setExtraLabel(id, "nameTagInfo", { content: [styled(npc.name, "#ffffff")] })
 	}
 }
 const removeNpcs = () => {
@@ -3826,7 +3966,7 @@ const tickBuilder = (now) => {
 	const percent = builder.percent()
 	if (percent >= builder.saidPercent + 20 && percent < 100) {
 		builder.saidPercent = percent
-		api.broadcastMessage(`${builder.target.name}を建築中 ${percent}%`, { color: "#d8e4ee" })
+		sayAll(`${builder.target.name}を建築中 ${percent}%`, "#d8e4ee")
 	}
 	if (builder.next >= builder.jobs.length) {
 		finishBuild(now)
@@ -3896,9 +4036,41 @@ const PLAYER_OPTIONS = {
 	cantChangeError: "ここのブロックは変えられません",
 	lobbyLeaderboardInfo: LEADERBOARD,
 }
+const LANG_HINT = "Language: type !lang to switch to English / 言語は !lang か Bキーのショップで切り替えられます"
+// 言語を選び直す。いま出ている文字も、その場で全部書き直す
+const chooseLanguage = (id, lang) => {
+	const profile = profileOf(id)
+	profile.lang = lang
+	profile.dirty = true
+	profile.shown = {}
+	saveProfile(id)
+	const { respawnButtonText, cantChangeError, lobbyLeaderboardInfo } = PLAYER_OPTIONS
+	api.setClientOptions(id, localize(id, { respawnButtonText, cantChangeError, lobbyLeaderboardInfo }))
+	showShopTexts(id)
+	showVotes([id])
+	markShopChoice(id, SHOP_LANG, LANGS, lang)
+	markShopChoice(id, SHOP_CLASS, CLASSES, profile.classId)
+	markShopChoice(id, SHOP_SPAWN, SPAWN_CHOICES, profile.spawn)
+	markShopChoice(id, SHOP_VOTE, MODES, votes.get(id) || null, "投票")
+	showLabelsTo(id)
+	callVehicle("refreshRideTexts", id)
+	renameSkillItem(id)
+	updateScreen(id, api.now())
+	say(id, "表示を日本語にしました", "#8fe388")
+}
+
 const setUpPlayer = (id, now) => {
 	const profile = loadProfile(id)
-	api.setClientOptions(id, PLAYER_OPTIONS)
+	api.setClientOptions(id, localize(id, PLAYER_OPTIONS))
+	if (langOf(id) !== CFG.language) {
+		showShopTexts(id)
+		showVotes([id])
+		showLabelsTo(id)
+	}
+	markShopChoice(id, SHOP_LANG, LANGS, langOf(id))
+	if (!profile.lang) {
+		say(id, LANG_HINT, "#8fd3ff")
+	}
 	resetSpectatorView(id) // 観戦中に World Code が保存し直されたときの後始末
 	markShopChoice(id, SHOP_CLASS, CLASSES, profile.classId)
 	markShopChoice(id, SHOP_SPAWN, SPAWN_CHOICES, profile.spawn)
@@ -4051,9 +4223,20 @@ const COMMANDS = {
 	},
 	"!chat": (id, now, word) => switchChat(id, word),
 	"!car": (id) => launch(id, "car"),
+	"!lang": (id, now, word) => {
+		const keys = Object.keys(LANGS)
+		// 言葉が無ければ、次の言語へ切り替える
+		const key = word ? keys.find((lang) => lang === word.toLowerCase() || LANGS[lang].name.toLowerCase() === word.toLowerCase()) : keys[(keys.indexOf(langOf(id)) + 1) % keys.length]
+		if (key) {
+			chooseLanguage(id, key)
+		} else {
+			say(id, "!lang ja 日本語   !lang en English")
+		}
+	},
 	"!warhelp": (id) => {
 		say(id, "!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます")
 		say(id, "Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます")
+		say(id, "!lang 日本語と英語の切替。Bキーのショップでも選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
 		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点")
@@ -4106,6 +4289,7 @@ onPlayerLeave = (playerId) => {
 		showVotes()
 	}
 	delete teamOf[playerId]
+	labels.delete(playerId)
 }
 
 onClose = () => {
@@ -4133,6 +4317,7 @@ const SHOP_ACTIONS = {
 	[SHOP_VOTE]: [MODES, castVote],
 	[SHOP_TITLE]: [TITLES, chooseTitle],
 	[SHOP_SPAWN]: [SPAWN_CHOICES, chooseSpawn],
+	[SHOP_LANG]: [LANGS, chooseLanguage],
 	[SHOP_SORTIE]: [SORTIES, (id, key) => {
 		buySortie(id, key)
 		if (inVehicle(id)) {
@@ -4245,5 +4430,259 @@ onEntityDeleted = (eId) => {
 	if (npc) {
 		npc.id = null
 	}
+}
+
+// ============================================================================
+// 17. 訳
+// ============================================================================
+// 日本語の文章 -> 訳。{0} は何にでも、{0#} は数にだけ当てはまり、訳の {0} の所に入る（中の言葉も訳される）。
+// 上の日本語の文章を直したときは、ここの見出しも同じ文に直す。見出しが無い文章は、日本語のまま出る
+const TEXTS = {
+	en: {
+		// --- 言語とチーム ---
+		"表示を日本語にしました": "Language set to English",
+		"!lang 日本語と英語の切替。Bキーのショップでも選べます": "!lang switches between Japanese and English. You can also pick it in the shop (B key)",
+		"Language / 言語": "Language",
+		"Choose your language. 表示する言語を選びます": "Choose your language",
+		"画面とチャットの案内を日本語で表示します": "Show menus and messages in Japanese",
+		"赤チーム": "Red Team", "青チーム": "Blue Team", "赤": "Red", "青": "Blue", "中立": "Neutral", "対": "vs",
+		"攻め側": "Attackers", "守り側": "Defenders", "赤チーム  {0}": "Red Team  {0}", "青チーム  {0}": "Blue Team  {0}",
+		"攻め側（赤チーム）": "Attackers (Red Team)", "守り側（青チーム）": "Defenders (Blue Team)",
+		"[{0}] {1}": "[{0}] {1}", "[{0}]": "[{0}]",
+		"{0}・{1}": "{0}, {1}",
+
+		// --- 戦場と拠点 ---
+		"市街地廃墟": "Ruined City", "中央司令基地": "Central Command", "丘陵通信基地": "Hilltop Radio Base",
+		"前哨基地": "Outpost", "防衛要塞": "Fortress", "司令部": "Headquarters", "戦場": "battlefield", "要塞": "fortress",
+		"第1拠点": "Point 1", "第2拠点": "Point 2", "第3拠点「司令部」": "Point 3 (HQ)",
+		"拠点{0}": "Point {0}",
+		"拠点{0} 確保済み": "Point {0}: Held", "拠点{0} 交戦中": "Point {0}: Contested", "拠点{0} 占領中": "Point {0}: Capturing", "拠点{0} 敵が占領中": "Point {0}: Enemy capturing",
+		"[{0}:{1}]": "[{0}:{1}]", "[{0}:{1}] [{2}:{3}] [{4}:{5}]": "[{0}:{1}] [{2}:{3}] [{4}:{5}]",
+		"{0}。占領していない間は基地になる": "{0}. You spawn at base while your team does not hold it",
+
+		// --- 兵科 ---
+		"兵科": "Class", "突撃兵": "Assault", "工兵": "Engineer", "狙撃兵": "Sniper", "衛生兵": "Medic",
+		"AK-47、手りゅう弾2、食料4、スコップ、鉄防具。前線と拠点占領の主力": "AK-47, 2 grenades, 4 food, spade, iron armor. The main force for the front line and capturing points",
+		"MP40、RPG 4発、石ブロック32、スコップとつるはし、鉄防具。兵器の撃破と陣地づくり担当": "MP40, 4 RPG rockets, 32 stone, spade and pickaxe, iron armor. Destroys vehicles and builds defenses",
+		"AWP、M1911、食料3、スコップ、軽装防具。高台や遠くからの援護射撃担当": "AWP, M1911, 3 food, spade, light armor. Covers the team from high ground and long range",
+		"TAR-21、味方回復キット、食料12、スコップ、鉄防具。前線の味方を回復して拠点を守る": "TAR-21, team heal kit, 12 food, spade, iron armor. Heals teammates and holds points",
+		"味方回復キット": "Team Heal Kit",
+		"右クリックで周囲{0#}ブロックの味方を{1#}回復（再使用まで{2#}秒）": "Right-click to heal teammates within {0} blocks by {1} ({2}s cooldown)",
+		"兵科を{0}にしました。試合が始まると装備が配られます": "Class set to {0}. You get the kit when the match starts",
+		"{0}の装備に着替えました": "Switched to the {0} kit",
+		"兵科を{0}にしました。次の復活から装備が変わります": "Class set to {0}. Your kit changes on your next respawn",
+		"出撃地点を「{0}」にしました。次の復活から使います": "Spawn point set to {0}. It is used from your next respawn",
+		"回復キットは準備中です。残り{0#}秒": "Heal kit is recharging. {0}s left",
+		"{0} が{1#}回復してくれました": "{0} healed you for {1}",
+		"回復キット準備中": "Heal kit recharging",
+		"味方{0#}人を回復しました": "Healed {0} teammate(s)",
+		"回復キットを使いました": "Used the heal kit",
+		"出撃シールド": "Spawn Shield",
+
+		// --- 物資 ---
+		"物資": "Supplies", "{0} {1#}個": "{0} x{1}", "{0#}コイン": "{0} coins",
+		"土": "Dirt", "安い埋め戻し用。爆発には弱い": "Cheap filler. Weak against explosions",
+		"木の板": "Wood Planks", "すばやく置ける足場や目隠しに。爆発には弱い": "Quick footing or cover. Weak against explosions",
+		"土のう（砂岩）": "Sandbags (Sandstone)", "壁や塹壕のふちに。爆発に少し強いが、戦車には踏みつぶされる": "For walls and trench edges. Slightly blast resistant, but tanks crush it",
+		"石レンガ": "Stone Bricks", "丈夫な壁に。爆発に少し強く、戦車も止められる": "For strong walls. Slightly blast resistant and stops tanks",
+		"コンクリート": "Concrete", "防空壕の壁や床に。爆発に少し強い": "For bunker walls and floors. Slightly blast resistant",
+		"鉄ブロック": "Iron Block", "防空壕の屋根に。爆弾や砲弾1発につき1枚ずつしか壊れない": "For bunker roofs. Each bomb or shell only breaks one layer",
+		"黒曜石": "Obsidian", "どの爆発でも壊れない。掘るにはダイヤのつるはしが向く": "No explosion can break it. Use a diamond pickaxe to dig it",
+		"ガラス": "Glass", "のぞき窓に。爆発には弱い": "For lookout windows. Weak against explosions",
+		"はしご": "Ladder", "塹壕や見張り台の上り下りに": "For climbing trenches and watchtowers",
+		"落とし戸": "Trapdoor", "防空壕の入口に": "For bunker entrances",
+		"鉄のつるはし": "Iron Pickaxe", "石やコンクリートを早く掘れる": "Digs stone and concrete faster",
+		"ダイヤのつるはし": "Diamond Pickaxe", "硬いブロックもすばやく掘れる": "Digs even hard blocks quickly",
+		"ダイヤのスコップ": "Diamond Spade", "塹壕をすばやく掘れる": "Digs trenches quickly",
+		"弾薬": "Ammo", "どの銃にも使える": "Works with every gun",
+		"手りゅう弾": "Grenade", "投げると爆発する": "Explodes when thrown",
+		"発煙弾": "Smoke Grenade", "煙で敵の視界をさえぎる": "Blocks the enemy's view with smoke",
+		"戦車・航空機・陣地への攻撃に": "For attacking tanks, aircraft and defenses",
+		"回復ポーション": "Healing Potion", "飲むとすぐに体力が回復する": "Restores health right away",
+		"ステーキ": "Steak", "体力を回復する食料": "Food that restores health",
+		"物資は、試合中に補給NPCのそばで買えます": "You can buy supplies near a supply NPC during a match",
+		"乗り物から降りてから買ってください": "Leave your vehicle before buying",
+		"物資は、自陣か、占領した拠点にいる補給NPCのそばで買えます": "Buy supplies near the supply NPC at your base or at a point your team holds",
+		"コインが足りません。{0}は{1#}コインです（いま {2#}コイン）": "Not enough coins. {0} costs {1} coins (you have {2})",
+		"持ち物がいっぱいです": "Your inventory is full",
+		"{0}を{1#}個買いました（{2#}コイン、残り {3#}コイン）": "Bought {0} x{1} for {2} coins ({3} left)",
+
+		// --- 称号 ---
+		"称号": "Title", "新兵": "Rookie", "歩兵": "Soldier", "古参兵": "Veteran", "エース": "Ace", "突破隊員": "Raider", "前線司令官": "Front Commander",
+		"歴戦の勝者": "Seasoned Winner", "英雄": "Hero", "戦車狩り": "Tank Hunter", "兵器破壊王": "Vehicle Destroyer", "傭兵": "Mercenary", "幽霊部隊": "Ghost Squad", "伝説の兵士": "Legendary Soldier",
+		"解放済み。名札とランキングに表示されます": "Unlocked. Shown on your name tag and the leaderboard",
+		"{0#}コインで解放（いま {1#}コイン）": "Unlock for {0} coins (you have {1})",
+		"通算{0#}キルで解放（いま {1#}）": "Unlock with {0} total kills (now {1})",
+		"通算{0#}拠点占領で解放（いま {1#}）": "Unlock with {0} total captures (now {1})",
+		"通算{0#}勝利で解放（いま {1#}）": "Unlock with {0} total wins (now {1})",
+		"通算{0#}兵器撃破で解放（いま {1#}）": "Unlock by destroying {0} vehicles (now {1})",
+		"称号「{0}」は、まだ使えません。{1}": "The title {0} is locked. {1}",
+		"{0#}コインで称号「{1}」を解放しました": "Unlocked the title {1} for {0} coins",
+		"称号を「{0}」にしました": "Title set to {0}",
+		"使用中": "In use", "名乗る": "Use", "未解放": "Locked", "選択中": "Selected", "選ぶ": "Select", "投票": "Vote", "出撃": "Deploy", "使用不可": "Unavailable",
+
+		// --- 出撃する兵器 ---
+		"ステルス戦闘機": "Stealth Fighter", "対地攻撃機": "Attack Jet", "輸送機": "Transport Plane", "主力戦車": "Main Battle Tank", "軽戦車": "Light Tank", "車": "Car", "戦車": "Tank", "戦闘機": "Fighter Jet",
+		"速い万能機。機銃・ミサイル・爆弾8発。滑走路の近くで選ぶ": "Fast all-rounder with a gun, missiles and 8 bombs. Select it near the runway",
+		"遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ": "Slow but tough. Gatling gun, anti-tank missiles and cluster bombs. Select it near the runway",
+		"6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ": "Seats 6. Carries teammates and drops them by glider. Select it near the runway",
+		"2人乗り。頑丈で、120mm主砲と重機関銃を持つ。車両エリアの近くで選ぶ": "Seats 2. Tough, with a 120mm cannon and a heavy machine gun. Select it near the vehicle area",
+		"1人乗り。速くて装填も早いが、装甲は薄い。車両エリアの近くで選ぶ": "Seats 1. Fast with quick reloads, but thin armor. Select it near the vehicle area",
+		"速い移動用。武器は無い。壊れてもすぐ復活する。車両エリア（無い基地では滑走路）の近くで選ぶ": "Fast transport with no weapons. Comes back quickly when destroyed. Select it near the vehicle area (or the runway if there is none)",
+		"滑走路": "runway", "車両エリア": "vehicle area", "車両エリア（無い基地では滑走路）": "vehicle area (or runway if there is none)",
+		"{0}が復活しました。自陣の{1}から無料で出撃できます": "{0} is ready again. Deploy for free from your {1}",
+		"{0}は試合中だけ出撃できます": "{0} can only be deployed during a match",
+		"観戦中は出撃できません": "You cannot deploy while spectating",
+		"{0}は、{1}の{2}では使えません。使えるのは、{3}です": "{0} is not available to {2} in {1}. Available: {3}",
+		"{0}は復活待ちです。残り{1#}秒": "{0} is not ready yet. {1}s left",
+		"{0}は復活待ちです。残り{1#}秒。ショップの「兵器出撃」でコインを払えば、すぐ出撃できます": "{0} is not ready yet. {1}s left. Pay coins under Vehicles in the shop to deploy now",
+		"{0}は1チーム同時に{1#}{2}までです": "{0}: only {1} per team at a time",
+		"{0}は自陣の{1}から出撃できます": "{0} deploys from your base's {1}",
+		"{0}を失いました。次はすぐ出撃できます。あと{1#}{2}失うと、{3#}秒の復活待ちになります": "{0} lost. You can deploy the next one right away. Lose {1} more and you must wait {3}s",
+		"{0}を失いました。{1#}秒後に復活します": "{0} lost. Ready again in {1}s",
+		"出撃する場所がふさがっています。前の車両がどくまで待ってください": "The deploy area is blocked. Wait until the vehicle there moves",
+		"あなたが出した車を、味方が使っています": "A teammate is using the car you deployed",
+		"車を出せませんでした。少し待ってから試してください": "Could not deploy the car. Try again in a moment",
+		"車を出しました。!eject でも降りられます": "Car deployed. You can also leave it with !eject",
+		"車を出しました。味方もあと{0#}人、右クリックで乗れます。!eject でも降りられます": "Car deployed. {0} more teammate(s) can right-click to ride. You can also leave it with !eject",
+		"敵の車には乗れません。攻撃して壊せます": "You cannot ride enemy cars, but you can destroy them",
+		"もう乗り物に乗っています": "You are already in a vehicle",
+		"兵器のコード（jet_fighter.js）が入っていません": "The vehicle code (jet_fighter.js) is not installed",
+		"コインが足りません。{0}は{1#}コインです（いま {2#}コイン）。あと{3#}秒待てば無料で復活します": "Not enough coins. {0} costs {1} coins (you have {2}). It is free again in {3}s",
+		"{0}を{1#}コインで買いました（残り {2#}コイン）": "Bought {0} for {1} coins ({2} left)",
+		"{0} が輸送機を出しました。滑走路の先で右クリックすると乗れます": "{0} deployed a transport plane. Right-click it past the runway to board",
+		"敵の兵器を撃破しました。コイン +{0#}": "Enemy vehicle destroyed. Coins +{0}",
+
+		// --- ショップ ---
+		"選んだ兵科の装備（KIT）が、復活するたびに配られます": "You get the kit of your chosen class every time you respawn",
+		"試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります": "Buy during a match near the supply NPC at your base or a held point. You keep blocks and tools when you die",
+		"モード投票": "Mode Vote", "次の試合のモードを決めます。いちばん票の多いモードで始まります": "Choose the next mode. The one with the most votes is played",
+		"名札とランキングに出る称号を選びます": "Choose the title shown on your name tag and the leaderboard",
+		"兵器出撃": "Vehicles", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます": "Select one near your runway or vehicle area during a match to deploy in it. A lost jet comes back free after a while, or right away for coins",
+		"出撃地点": "Spawn Point", "復活する場所を選びます": "Choose where you respawn",
+		"自動": "Auto", "前線にいちばん近い、自チームの拠点。無ければ基地": "Your team's point closest to the front line, or your base if there is none",
+		"自陣基地": "Home Base", "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ": "Always spawn at base. Pick this to use jets or tanks",
+
+		// --- モード ---
+		"拠点占領": "Conquest", "チームデスマッチ": "Team Deathmatch", "攻防戦": "HQ Assault",
+		"敵を倒すか、拠点を持ち続けて相手のチケットを減らす。1つでも持っていれば減り、占領すると味方の復活が早くなる": "Drain enemy tickets with kills or by holding points. Even one point drains them, and each capture speeds up your team's respawns",
+		"敵を倒し、拠点を守り続けて、相手のチケットを0にしよう": "Get kills and hold points to bring enemy tickets to 0",
+		"矢印の拠点へ向かい、旗のそばに立って占領しましょう。拠点を多く、長く持つほど相手のチケットが減ります": "Follow the arrow to a point and stand by the flag to capture it. The more points you hold and the longer, the faster enemy tickets drain",
+		"拠点は無し。チーム全体で先に{0#}キルしたほうの勝ち": "No points. The first team to {0} kills wins",
+		"チーム全体で、先に{0#}キルしよう": "Be the first team to {0} kills",
+		"敵を倒すとチームのキル数が増えます。先に{0#}キルで勝ちです": "Every kill counts for your team. First to {0} kills wins",
+		"赤が攻め、青が守る。攻め側は無限に復活でき、3つの拠点を順番に落とせば勝ち。守り側はチケットが尽きる前に、時間まで守り切れば勝ち": "Red attacks, Blue defends. Attackers respawn without limit and win by taking 3 points in order. Defenders win by holding until time runs out",
+		"赤は3つの拠点を順番に落とせ。青は司令部を守り切れ": "Red: take the 3 points in order. Blue: hold the headquarters",
+		"矢印の拠点に味方と踏み込み、守り側より多い人数でゲージを100%にしましょう。何度でも復活できます": "Push into the marked point with your team and outnumber the defenders to fill the gauge to 100%. You can respawn without limit",
+		"矢印の拠点を守りましょう。固定砲台は右クリックで使えます。1人倒れるたびにチケットが1減ります": "Defend the marked point. Right-click a turret to use it. Each death costs 1 ticket",
+		"{0}（いま{1#}票）": "{0} ({1} votes)",
+		"{0}（まだ選べません。管理者が !buildhq で要塞を建築すると遊べます）": "{0} (Not available yet. An admin must build the fortress with !buildhq)",
+		"{0}の戦場がまだありません。管理者が {1} で建築すると選べます": "There is no map for {0} yet. An admin can build it with {1}",
+		"{0} が「{1}」に投票しました（{2#}票）": "{0} voted for {1} ({2} votes)",
+		"先に{0#}キルで勝利": "First to {0} kills wins",
+		"ラリー発動。{0#}秒間、味方の復活が{1#}秒に早まります": "Rally! Your team respawns in {1}s for the next {0}s",
+		"キル  赤 {0#} 対 青 {1#}": "Kills  Red {0} vs Blue {1}", "チケット  赤 {0#} 対 青 {1#}": "Tickets  Red {0} vs Blue {1}",
+		"チームのキル 赤 {0#} 対 青 {1#}": "Team kills: Red {0} vs Blue {1}", "残りチケット 赤 {0#} 対 青 {1#}": "Tickets left: Red {0} vs Blue {1}",
+		"青 {0#}": "Blue {0}", "ラリー中  残り{0#}秒": "Rally  {0}s left",
+		"拠点{0}が中立になった！": "Point {0} is now neutral!",
+		"{0}が拠点{1}を占領した！": "{0} captured Point {1}!",
+		"拠点{0}の占領に貢献しました。コイン +{1#}": "You helped capture Point {0}. Coins +{1}",
+
+		// --- 攻防戦 ---
+		"目標：{0} {1}": "Objective: {0} {1}", "守り側の残りチケット  {0#}": "Defender tickets  {0}",
+		"陣営  攻め（無限復活）": "Side  Attack (unlimited respawns)", "陣営  守り": "Side  Defense",
+		"{0}の攻略に参加しました。コイン +{1#}": "You helped take {0}. Coins +{1}",
+		"{0}が陥落！ 攻め側がすべての拠点を落とした！": "{0} has fallen! The attackers took every point!",
+		"{0}が陥落！ 次の目標は{1}！ 守り側チケット +{2#}": "{0} has fallen! Next objective: {1}! Defender tickets +{2}",
+		"これからは{0}から復活します。{1}を攻めましょう": "You now respawn at {0}. Attack {1}",
+		"復活地点が{0}の奥へ下がり、固定砲台も{1}に移りました。前線に残って、背後から攻めてもかまいません": "Your spawn moved back behind {0}, and the turrets moved to {1}. You may also stay and attack from behind",
+		"守り側のチケットが尽きた！ 守り側はもう復活できない": "The defenders are out of tickets! They can no longer respawn",
+		"{0} 攻略中": "{0}: Capturing", "{0} 守り側が確保": "{0}: Held by defenders", "{0} 攻防中": "{0}: Contested",
+		"落ちた拠点 {0#} / {1#}   守り側の残りチケット {2#}": "Points taken {0} / {1}   Defender tickets {2}",
+		"守り側のチケットが無いため、観戦に移ります。拠点が落ちてチケットが回復すると、また出撃できます": "The defenders have no tickets, so you are now spectating. You can deploy again when a point falls and tickets are added",
+		"チケットが回復したので、復活しました": "Tickets were added, so you are back in the fight",
+
+		// --- 試合の進行 ---
+		"あなたは{0}です。{1}": "You are on: {0}. {1}",
+		"チャット欄のボタンか !chat で、全体チャットとチームチャットを切り替えられます": "Use the chat buttons or !chat to switch between all chat and team chat",
+		"赤 {0#}人 対 青 {1#}人": "Red {0} vs Blue {1}",
+		"試合の途中から、{0}に入りました（{1}）": "You joined mid-match on: {0} ({1})",
+		"{0} が途中参加で{1}に入りました（{2}）": "{0} joined mid-match on: {1} ({2})",
+		"{0} 開始！ {1}": "{0} begins! {1}",
+		"引き分け": "Draw", "{0}の勝利": "Victory: {0}",
+		"{0#}位 {1}  キル {2#}  占領 {3#}": "#{0} {1}  Kills {2}  Captures {3}",
+		"ここから先は戦場の外です": "This is the edge of the battlefield",
+		"戦闘区域に戻ってください 残り{0#}秒": "Return to the combat area: {0}s",
+		"戦闘区域を離れたため、自陣へ戻りました": "You left the combat area and were returned to base",
+		"いま使っていない戦場のブロックは変えられません": "You cannot change blocks on a map that is not in use",
+		"観戦中は、ブロックを変えられません": "You cannot change blocks while spectating",
+		"ブロックの設置と破壊は、いま使えません": "Placing and breaking blocks is disabled right now",
+		"ブロックを変えられるのは試合中だけです": "You can only change blocks during a match",
+		"乗り物から降りてから作業してください": "Leave your vehicle first",
+		"ここは復活地点・旗・NPC などを守るため、変えられません": "This area is protected (spawns, flags and NPCs)",
+		"戦場で変わったブロックが上限に達しました。自動修復が進むまで待ってください": "Too many blocks have changed. Wait for the automatic repair",
+		"ここのブロックは変えられません": "You cannot change blocks here",
+		"出撃する": "Deploy",
+		"MODERN WARFARE へようこそ。3人のNPC か Bキーのショップで、モード投票・兵科・称号を選べます": "Welcome to MODERN WARFARE. Use the 3 NPCs or the shop (B key) to vote for a mode and pick your class and title",
+
+		// --- 右側の表示とランキング ---
+		"残り時間  {0}": "Time left  {0}", "コイン  {0#}": "Coins  {0}",
+		"{0}を建築中  {1#}%": "Building the {0}  {1}%", "{0}を建築中 {1#}%": "Building the {0}: {1}%",
+		"戦場が広い新しい形になりました": "There is a new, larger battlefield", "管理者が !buildwar で建て直せます": "An admin can rebuild it with !buildwar",
+		"戦場がまだありません": "There is no battlefield yet", "管理者が !buildwar here で建築できます": "An admin can build it with !buildwar here",
+		"参加者を待っています  {0#} / {1#}": "Waiting for players  {0} / {1}", "開始まで  {0#}秒": "Starts in  {0}s",
+		"次のモードの投票": "Vote for the next mode", "{0}  {1#}票": "{0}  {1} votes", "{0}  {1#}票  投票済み": "{0}  {1} votes  (yours)", "{0}  未建築（!buildhq）": "{0}  not built (!buildhq)",
+		"兵科  {0}": "Class  {0}", "称号  {0}": "Title  {0}", "NPC か Bキーのショップで変更": "Change at the NPCs or shop (B key)",
+		"通算キル {0#}  占領 {1#}  勝利 {2#}": "Total kills {0}  Captures {1}  Wins {2}", "キル {0#}  占領 {1#}": "Kills {0}  Captures {1}",
+		"観戦中（チケットの回復待ち）": "Spectating (waiting for tickets)", "戦闘機  復活まで{0#}秒": "Fighter Jet  ready in {0}s",
+		"名前": "Name", "チーム": "Team", "キル": "Kills", "占領": "Captures", "勝利": "Wins", "コイン": "Coins",
+
+		// --- チャット ---
+		"全体": "All",
+		"!chat だけで切り替わります。!chat 全体 / !chat チーム でも選べます": "Type !chat to switch, or use !chat all / !chat team",
+		"チームチャットは、試合が始まってチームが決まると使えます": "Team chat is available once the match starts and you have a team",
+		"相手チームのチャットは使えません": "You cannot use the enemy team's chat",
+		"チャットを「{0}」に切り替えました。味方だけに見えます": "Chat set to {0}. Only teammates can see it",
+		"チャットを「{0}」に切り替えました。全員に見えます": "Chat set to {0}. Everyone can see it",
+
+		// --- NPC ---
+		"次のモードに投票する": "Vote for the next mode", "KIT変更（兵科）": "Change Kit (Class)", "兵科を選ぶ": "Choose a class", "称号変更": "Change Title", "称号を選ぶ": "Choose a title",
+		"補給NPC（物資・兵科）": "Supply NPC (Supplies, Class)", "ブロックやアイテムを買う・兵科を選ぶ": "Buy blocks and items, or choose a class",
+		"航空機 出撃受付": "Aircraft Desk", "乗る機体を選ぶ": "Choose an aircraft", "戦車・車 出撃受付": "Tank and Car Desk", "乗る車両を選ぶ": "Choose a vehicle",
+		"{0} 補給NPC": "{0} Supply NPC", "ブロックやアイテムを買う": "Buy blocks and items",
+		"{0}を占領すると、ここで物資を買えます": "Capture {0} to buy supplies here", "敵チームの補給NPCは使えません": "You cannot use the enemy's supply NPC",
+
+		// --- 建築と管理者 ---
+		"この命令は管理者だけが使えます。CFG.admins に名前を追加してください": "Only admins can use this command. Add your name to CFG.admins",
+		"この命令は管理者だけが使えます": "Only admins can use this command",
+		"建築中です。{0#}%": "Building: {0}%",
+		"試合中は建築できません。!warend で試合を終えてから入力してください": "You cannot build during a match. End it with !warend first",
+		"先に {0} で、ロビーのある戦場を建築してください": "First build the battlefield with the lobby using {0}",
+		"{0}（x {1#}, z {2#} が中心）と重なるため、ここには建てられません。もっと離れた場所を使ってください": "You cannot build here because it overlaps the {0} (centered at x {1}, z {2}). Use a spot farther away",
+		"{0#} から {1#}": "{0} to {1}",
+		"{0}を建てます。x {1}、z {2}、高さ {3}を作り替えます。この中の今のブロックは消えます": "This builds the {0} over x {1}, z {2}, height {3}. All blocks in that area will be replaced",
+		"{0}を建てます。x {1}、z {2}、高さ {3} と、上空のロビーを作り替えます。この中の今のブロックは消えます": "This builds the {0} over x {1}, z {2}, height {3}, plus the lobby above. All blocks in that area will be replaced",
+		"よければ30秒以内に、もう一度 {0} と入力してください": "To confirm, type {0} again within 30 seconds",
+		"あなたの足元の地面は x {0#}, y {1#}, z {2#} です。ここを戦場の中心と地面の高さにするなら !buildwar here を使ってください": "The ground under you is x {0}, y {1}, z {2}. Use !buildwar here to make this the center and ground level",
+		"{0}の建築を始めます": "Building the {0}",
+		"この場所の読み込みを待っています。続くときは World Code を保存し直してから、もう一度 {0} を試してください": "Waiting for this area to load. If this continues, save the World Code again and retry {0}",
+		"戦場が完成しました。ロビーへ移動します": "The battlefield is ready. Moving to the lobby",
+		"要塞が完成しました。モード投票で「攻防戦」を選べます": "The fortress is ready. You can now vote for HQ Assault",
+		"もう試合中です": "A match is already running", "先に {0} で戦場を建築してください": "First build the battlefield with {0}", "いまは試合中ではありません": "No match is running",
+
+		// --- 命令の説明 ---
+		"!class 突撃兵 のように、名前か番号でも選べます（1 突撃兵 2 工兵 3 狙撃兵 4 衛生兵）": "You can also type a number, like !class 1 (1 Assault  2 Engineer  3 Sniper  4 Medic)",
+		"!spawn auto / base / A / B / C でも選べます": "You can also type !spawn auto / base / A / B / C",
+		"!vote 1 のように番号でも投票できます（{0}）": "You can also vote by number, like !vote 1 ({0})", "1 {0}  2 {1}  3 {2}": "1 {0}  2 {1}  3 {2}",
+		"!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます": "!chat switches between all chat and team chat. You can also use the chat buttons",
+		"Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます": "Use the shop (B key) or the lobby NPCs for classes, mode votes, titles, spawn points and vehicles",
+		"!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点": "!class   !vote mode   !title   !spawn point",
+		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
+		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view",
+		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
+		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave",
+		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",
+		"管理者: !buildwar here 足元に戦場を建築   !buildhq 攻防戦の要塞を建築   !warstart すぐ開始   !warend 試合を終える": "Admin: !buildwar here builds the battlefield at your feet   !buildhq builds the HQ Assault fortress   !warstart starts now   !warend ends the match",
+	},
 }
 })()

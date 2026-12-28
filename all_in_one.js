@@ -1444,6 +1444,17 @@ const joinMatch = (id, team, now) => {
 	say(id, "チャット欄のボタンか !chat で、全体チャットとチームチャットを切り替えられます")
 }
 
+// 試合の途中に来た人を、人数の少ないチームへ入れる。同じ人数なら、チケットの少ない（負けている）チームにする
+const joinLate = (id, now) => {
+	const smaller = smallerTeam()
+	const team = mode.joinTeam ? mode.joinTeam(smaller) : smaller
+	joinMatch(id, team, now)
+	const counts = `赤 ${teamMembers("red").length}人 対 青 ${teamMembers("blue").length}人`
+	for (const other of api.getPlayerIds()) {
+		say(other, `${other === id ? "試合の途中から、" : api.getEntityName(id) + " が途中参加で"}${sideName(team)}に入りました（${counts}）`, TEAMS[team].color)
+	}
+}
+
 const startMatch = (now) => {
 	mode = takeVoteResult()
 	field = FIELDS[mode.field]
@@ -1530,6 +1541,8 @@ const updateMatch = (now) => {
 			safe(() => checkArea(id, now))
 			Object.values(desks).forEach((desk) => desk.second(id, now))
 			safe(() => restoreSkillItem(id))
+		} else if (profiles.has(id)) {
+			safe(() => joinLate(id, now)) // 参加したときの処理が失敗して、チームに入れていない人
 		}
 	}
 	const winner = mode.winner(now >= match.endsAt)
@@ -3894,8 +3907,7 @@ const setUpPlayer = (id, now) => {
 		return
 	}
 	if (playing()) {
-		const team = smallerTeam()
-		joinMatch(id, mode.joinTeam ? mode.joinTeam(team) : team, now)
+		joinLate(id, now)
 	} else {
 		enterLobby(id)
 		say(id, "MODERN WARFARE へようこそ。3人のNPC か Bキーのショップで、モード投票・兵科・称号を選べます", "#ffd27a")

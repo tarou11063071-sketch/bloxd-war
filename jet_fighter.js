@@ -10,6 +10,7 @@
 // 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
 // 共通   : 左クリック 爆弾・主砲  右クリック ミサイル・機銃  G 航空機の機銃  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
+// 言語   : !lang で日本語と英語を切り替える。選んだ言語は人ごとに保存される
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
@@ -20,6 +21,7 @@
 // 1. 設定
 // ============================================================================
 const CFG = {
+	language: "ja", // まだ言語を選んでいない人に出す言語（ja 日本語 / en 英語）。MODERN WARFARE があるときは、あちらの CFG.language が優先
 	// --- 操作キー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp、Space など）。下降は、しゃがみキー（Shift）で固定 ---
 	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", gun: "KeyG", view: "KeyV", exit: "KeyF", help: "KeyH" },
 
@@ -234,7 +236,7 @@ const CFG = {
 		{ name: "標準", zoom: 18, lift: 4 },
 		{ name: "遠め", zoom: 28, lift: 6.5 },
 	],
-	hidePilot: true, // 移動中、ほかの人の画面でだけ乗員の体を隠す（通信の遅れで機体の外に見えるため）
+	hidePilot: true, // 乗員の体を隠す（通信の遅れや機体の傾きで、機体の外に飛び出して見えるため）。戦車の車長と砲台の射手は、本人には見える
 	leadMs: 0, // 自機を先読みして描く時間。0 なら離陸時に通信の遅れを測って自動で決める
 	renderDelayMs: 80, // 自動のときに上乗せする、画面に表示されるまでの遅れ。速く飛ぶと体が座席より前に出るなら増やし、後ろに出るなら減らす
 	hideDist: 200,
@@ -950,6 +952,7 @@ const deleteEntity = (id, isAudio) => {
 		return
 	}
 	partJet.delete(id)
+	prompts.delete(id)
 	askWar("dropWarLabel", id)
 	safe(() => (isAudio ? api.deleteAudioEntity(id) : api.deleteMeshEntity(id)))
 	liveEntities.delete(id)
@@ -1064,14 +1067,103 @@ const resetPilotLook = (pid) => {
 // ============================================================================
 // 6. 機体
 // ============================================================================
-// MODERN WARFARE があれば、見る人が選んだ言語に置き換える。訳は最後の TEXTS にある
-const localize = (pid, value) => (typeof globalThis.localizeWar === "function" ? globalThis.localizeWar(pid, value) : value)
+// MODERN WARFARE があれば、言語の切り替えはあちらに任せる。無いときは、ここから下の同じしくみで訳す。訳は最後の TEXTS にある
+const hasWarLanguage = () => typeof globalThis.localizeWar === "function"
+const LANGS = { ja: "日本語", en: "English" }
+const DB_LANG = "war_lang" // MODERN WARFARE と同じ保存先
+const languages = new Map() // プレイヤーのID -> 選んだ言語。まだ選んでいなければ null
+const chosenLang = (pid) => {
+	if (!languages.has(pid)) {
+		const saved = String(safe(() => api.getPlayerDbValue(pid, DB_LANG), "") || "")
+		languages.set(pid, Object.prototype.hasOwnProperty.call(LANGS, saved) ? saved : null)
+	}
+	return languages.get(pid)
+}
+const langOf = (pid) => chosenLang(pid) || CFG.language
+const JAPANESE = /[\u3040-\u30ff\u4e00-\u9fff]/
+// 訳の見出しの {0} は何にでも、{0#} は数にだけ当てはまる。文字の多い見出しから順に試す
+const createDictionary = (texts) => {
+	const dictionary = { exact: new Map(), patterns: [], done: new Map() }
+	for (const [from, to] of Object.entries(texts)) {
+		const parts = from.split(/\{\d#?\}/)
+		if (parts.length === 1) {
+			dictionary.exact.set(from, to)
+			continue
+		}
+		const holes = from.match(/\{\d#?\}/g)
+		const literal = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+		const source = parts.map((part, i) => literal(part) + (i < holes.length ? (holes[i].includes("#") ? "(-?\\d[\\d.,]*)" : "([^]+?)") : "")).join("")
+		dictionary.patterns.push({ test: new RegExp("^" + source + "$"), start: parts[0], to, weight: parts.join("").length })
+	}
+	dictionary.patterns.sort((a, b) => b.weight - a.weight)
+	return dictionary
+}
+let dictionary = null // 英語の辞書。初めて使うときに作る
+const translateText = (lang, text) => {
+	if (lang === "ja" || !JAPANESE.test(text)) {
+		return text
+	}
+	const { exact, patterns, done } = (dictionary = dictionary || createDictionary(TEXTS.en))
+	if (done.has(text)) {
+		return done.get(text)
+	}
+	const core = text.trim()
+	const at = text.indexOf(core)
+	let result = exact.get(core)
+	for (let i = 0; result === undefined && i < patterns.length; i++) {
+		const { test, start, to } = patterns[i]
+		const found = core.startsWith(start) && core.match(test)
+		if (found) {
+			result = to.replace(/\{(\d)\}/g, (_, n) => translateText(lang, found[Number(n) + 1]))
+		}
+	}
+	const out = result === undefined ? text : text.slice(0, at) + result + text.slice(at + core.length)
+	if (done.size > 800) {
+		done.clear() // 残り時間などで増え続けないようにする
+	}
+	done.set(text, out)
+	return out
+}
+// 文字だけでなく、色の付いた文や設定のまとまりも、中の文字を全部置き換える
+const translate = (lang, value) => {
+	if (typeof value === "string") {
+		return translateText(lang, value)
+	}
+	if (lang === "ja" || !value || typeof value !== "object") {
+		return value
+	}
+	return Array.isArray(value)
+		? value.map((item) => translate(lang, item))
+		: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, translate(lang, item)]))
+}
+const localize = (pid, value) => (hasWarLanguage() ? globalThis.localizeWar(pid, value) : translate(langOf(pid), value))
+// 「右クリックで乗る」の文字。見る人の言語に合わせて、別々に送る
+const prompts = new Map() // 部品のID -> 文字
+const showPromptTo = (pid, id) => safe(() => api.setOtherEntitySetting(pid, id, "interactionPrompt", localize(pid, prompts.get(id))))
 const setPrompt = (id, text) => {
 	if (typeof globalThis.setWarLabel === "function") {
 		globalThis.setWarLabel(id, "interactionPrompt", text)
-	} else {
-		api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", text, true)
+		return
 	}
+	prompts.set(id, text)
+	api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", translate(CFG.language, text), true)
+	api.getPlayerIds().filter((pid) => langOf(pid) !== CFG.language).forEach((pid) => showPromptTo(pid, id))
+}
+// 入ってきた人に、選んである言語で出し直す。まだ選んでいなければ、切り替え方を知らせる
+const greetInLanguage = (pid) => {
+	if (langOf(pid) !== CFG.language) {
+		prompts.forEach((_, id) => showPromptTo(pid, id))
+	}
+	if (!chosenLang(pid)) {
+		safe(() => api.sendMessage(pid, "Language: type !lang to switch to English / 言語は !lang で切り替えられます", { color: "#8fd3ff" }))
+	}
+}
+const chooseLanguage = (pid, lang) => {
+	languages.set(pid, lang)
+	safe(() => api.setPlayerDbValue(pid, DB_LANG, lang))
+	prompts.forEach((_, id) => showPromptTo(pid, id))
+	globalThis.refreshRideTexts(pid)
+	say(pid, "表示を日本語にしました", "#8fe388")
 }
 const say = (pid, text, color) => safe(() => api.sendMessage(pid, localize(pid, text), { color: color || "#9fd8ff" }))
 const crewOf = (jet) => jet.crew.filter(Boolean)
@@ -1538,7 +1630,8 @@ const showBody = (m, visible) => {
 	if (CFG.hidePilot && m.bodyShown !== visible) {
 		m.bodyShown = visible
 		safe(() => api.setTargetedPlayerSettingForEveryone(m.pid, "opacity", visible ? 1 : 0, true))
-		safe(() => api.setPlayerOpacityForOnePlayer(m.pid, m.pid, 1))
+		// 体はいつもまっすぐ立つので、機体が傾いたり揺れたりすると外へはみ出す。中に座る席では、本人の画面でも隠す
+		safe(() => api.setPlayerOpacityForOnePlayer(m.pid, m.pid, visible || m.crew.exposed ? 1 : 0))
 	}
 }
 
@@ -3687,6 +3780,17 @@ const COMMANDS = {
 	},
 }
 
+if (!hasWarLanguage()) {
+	COMMANDS["!lang"] = (pid, now, word) => {
+		const lang = word === "" ? (langOf(pid) === "ja" ? "en" : "ja") : Object.keys(LANGS).find((key) => key === word || LANGS[key].toLowerCase() === word)
+		if (lang) {
+			chooseLanguage(pid, lang)
+		} else {
+			say(pid, "!lang ja 日本語   !lang en English")
+		}
+	}
+}
+
 // 右クリックで乗る機体を決める。メッシュを直接狙えていないときは視線と機体の交差で判定する
 const findJetToBoard = (pid, targetEId) => {
 	const direct = targetEId ? partJet.get(targetEId) : null
@@ -3874,7 +3978,7 @@ onPlayerChat = mark((playerId, message, channelName) => {
 	const name = words[0]
 	const word = words[1] || ""
 	const extra = words[2]
-	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || name === "!jet" || name === "!tank")) {
+	if (Object.prototype.hasOwnProperty.call(COMMANDS, name) && extra === undefined && (word === "" || ["!jet", "!tank", "!lang"].includes(name))) {
 		safe(() => COMMANDS[name](playerId, api.now(), word))
 		return false
 	}
@@ -3958,11 +4062,15 @@ const prevJoin = existing(typeof onPlayerJoin === "undefined" ? null : onPlayerJ
 onPlayerJoin = mark((playerId, fromGameReset) => {
 	prevJoin(playerId, fromGameReset)
 	joinChecks.push({ pid: playerId, at: api.now() + 1000 })
+	if (!hasWarLanguage()) {
+		greetInLanguage(playerId)
+	}
 })
 
 const prevLeave = existing(typeof onPlayerLeave === "undefined" ? null : onPlayerLeave)
 onPlayerLeave = mark((playerId, serverIsShuttingDown) => {
 	safe(() => onLeave(playerId))
+	languages.delete(playerId)
 	return prevLeave(playerId, serverIsShuttingDown)
 })
 
@@ -4141,6 +4249,7 @@ const TEXTS = {
 		"衝突しました。向きを変えて W で進めます": "You crashed. Turn and press W to move on",
 		"!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機": "!jet stealth Stealth Fighter   !jet attacker Attack Jet   !jet transport Transport Plane",
 		"!tank 主力戦車   !tank light 軽戦車": "!tank Main Battle Tank   !tank light Light Tank",
+		"表示を日本語にしました": "Language set to English", "!lang ja 日本語   !lang en English": "!lang ja Japanese   !lang en English",
 		"乗り物や砲台に乗っていません": "You are not in a vehicle or turret",
 		"敵チームの{0}は使えません": "You cannot use the enemy's {0}", "敵チームの{0}には乗れません": "You cannot board the enemy's {0}",
 

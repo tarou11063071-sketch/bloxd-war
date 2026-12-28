@@ -27,6 +27,9 @@ const CFG = {
 	admins: ["YourName"], // !buildwar などを使えるプレイヤー名
 	ownerIsAdmin: true, // ワールドの所有者は、名前を書かなくても管理者として扱う
 
+	// --- Bloxd.io のゲームモード（survival / survivaladventure / peaceful / peacefuladventure / creative） ---
+	gamemodes: { lobby: "survivaladventure", match: "survival" },
+
 	// --- 試合 ---
 	minPlayers: 2,
 	lobbySec: 60, // ロビーで、人数がそろってから試合が始まるまでの秒数
@@ -1526,9 +1529,22 @@ const noteDeath = (id) => {
 	}
 }
 
+// ロビーと試合で、Bloxd.io のゲームモードを切り替える。モードを変えるとほかの設定まで戻ることがあるので、設定も送り直す。
+// 切り替えるのは出入りのときだけなので、管理者がロビーで自分だけ別のモードにして作業できる
+const setGamemode = (id, gamemode) =>
+	safe(() => {
+		if (api.getPlayerGamemode(id) !== gamemode) {
+			api.setPlayerGamemode(id, gamemode)
+			api.setClientOptions(id, localize(id, PLAYER_OPTIONS))
+			profileOf(id).shown = {}
+		}
+	})
 const enterLobby = (id) => {
 	callVehicle("dismissJet", id)
 	stopSpectating(id)
+	if (isReady()) {
+		setGamemode(id, CFG.gamemodes.lobby)
+	}
 	waitingDeploy.delete(id)
 	setTeam(id, null)
 	disarm(id)
@@ -1570,6 +1586,7 @@ const joinMatch = (id, team, now) => {
 		profile.keepNames.add(name)
 		profile.stash[name] = amount
 	}
+	setGamemode(id, CFG.gamemodes.match)
 	setTeam(id, team)
 	moveTo(id, mode.startPoint(id))
 	if (api.isAlive(id)) {

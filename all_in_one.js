@@ -4800,7 +4800,7 @@ const CFG = {
 		afterburnerSpeed: 26,
 		scale: 1.3,
 		gunDamage: 5, // 30mmガトリング砲。1秒に約20発
-		gunTankMult: 1.5, // 戦車へのダメージ倍率
+		gunTankMult: 0.5, // 戦車へのダメージ倍率
 		gunIntervalMs: 50,
 		gunRange: 130,
 		gunHitRadius: 1.2,
@@ -4827,31 +4827,34 @@ const CFG = {
 	// --- 主力戦車（!tank） ---
 	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
 	tank: {
-		hp: 450,
-		maxSpeed: 10,
-		reverseSpeed: 5,
-		accel: 7, // 1秒で増える速さ
+		hp: 900,
+		maxSpeed: 12,
+		reverseSpeed: 6,
+		accel: 9, // 1秒で増える速さ
 		brake: 18, // しゃがみキーで1秒に減る速さ
 		turnRate: 1.6, // 車体が1秒に回る角度（ラジアン）
 		turretRate: 3.4, // 砲塔が1秒に回る角度（ラジアン）
-		bulletDamageMult: 0.12, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
-		cannonDamage: 130, // 120mm榴弾砲
-		cannonRadius: 5,
+		bulletDamageMult: 0.06, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
+		cannonDamage: 160, // 120mm榴弾砲
+		cannonTankMult: 1.5, // 敵の戦車と砲台に当てたときの倍率
+		cannonRadius: 6,
 		cannonBreakRadius: 3, // 戦場で、砲弾が壊すブロックの半径
 		cannonKnockback: 14,
-		cannonSpeed: 95,
+		cannonSpeed: 125,
 		cannonGravity: 9,
 		cannonRange: 160,
-		cannonCooldownMs: 3500,
-		coaxDamage: 5, // 同軸機銃
+		cannonCooldownMs: 2800,
+		coaxDamage: 7, // 同軸機銃
 		coaxIntervalMs: 100,
 		coaxRange: 90,
-		mgDamage: 8, // 2番席の12.7mm重機関銃
+		mgDamage: 9, // 2番席の12.7mm重機関銃
 		mgIntervalMs: 100,
 		mgRange: 140,
-		smokeMs: 3000, // スモークでダメージを減らす時間
+		smokeMs: 5000, // スモークでダメージを減らす時間
 		smokeCooldownMs: 12000,
-		smokeDamageMult: 0.35,
+		smokeDamageMult: 0.25,
+		repairPerSec: 20, // しばらく撃たれていない戦車が、1秒に回復するHP（2種類とも）
+		repairDelayMs: 8000, // 最後に撃たれてから、回復が始まるまでの時間
 		views: [
 			{ name: "標準", zoom: 11, lift: 2.5 },
 			{ name: "遠め", zoom: 18, lift: 4.5 },
@@ -4861,22 +4864,23 @@ const CFG = {
 
 	// --- 軽戦車（!tank light）。1人乗り。速いが、装甲と主砲は主力戦車より弱い ---
 	lightTank: {
-		hp: 250,
-		maxSpeed: 15,
+		hp: 520,
+		maxSpeed: 17,
 		reverseSpeed: 7,
-		accel: 10,
+		accel: 13,
 		brake: 22,
 		turnRate: 2.2,
 		turretRate: 4.2,
-		bulletDamageMult: 0.2,
-		cannonDamage: 65,
-		cannonRadius: 3.5,
+		bulletDamageMult: 0.1,
+		cannonDamage: 85,
+		cannonTankMult: 1.4,
+		cannonRadius: 4,
 		cannonBreakRadius: 2,
 		cannonKnockback: 9,
-		cannonSpeed: 110,
+		cannonSpeed: 135,
 		cannonGravity: 9,
 		cannonRange: 150,
-		cannonCooldownMs: 1700,
+		cannonCooldownMs: 1400,
 	},
 
 	// --- 固定砲台（攻防戦で、守り側の陣地に置かれる） ---
@@ -4888,7 +4892,7 @@ const CFG = {
 		// 対空砲。airMult は航空機に当てたときの倍率
 		aa: { hp: 180, damage: 5, airMult: 2.4, intervalMs: 90, range: 200, hitRadius: 1.8, spread: 0.012 },
 		// 対戦車砲。tankMult は戦車に当てたときの倍率
-		at: { hp: 200, damage: 85, tankMult: 2.2, radius: 3.5, breakRadius: 1.5, knockback: 10, speed: 130, gravity: 6, range: 190, cooldownMs: 4000 },
+		at: { hp: 200, damage: 85, tankMult: 2.6, radius: 3.5, breakRadius: 1.5, knockback: 10, speed: 130, gravity: 6, range: 190, cooldownMs: 4000 },
 		// 重機関銃トーチカ
 		mg: { hp: 150, damage: 8, intervalMs: 90, range: 110, hitRadius: 1, spread: 0.014 },
 	},
@@ -4975,7 +4979,7 @@ const airModes = (c) => [
 const BOMBLET = { blast: 0.7, damage: CFG.attacker.clusterDamage, radius: CFG.attacker.clusterRadius, knockback: 8, breakRadius: CFG.attacker.clusterBreakRadius }
 // 戦車の主砲の弾。c は、その戦車の設定
 const tankShell = (c) => ({
-	label: "主砲", lifeMs: 6000, blast: 1.5, damage: c.cannonDamage, radius: c.cannonRadius, knockback: c.cannonKnockback, breakRadius: c.cannonBreakRadius,
+	label: "主砲", lifeMs: 6000, blast: 1.5, damage: c.cannonDamage, tankMult: c.cannonTankMult, radius: c.cannonRadius, knockback: c.cannonKnockback, breakRadius: c.cannonBreakRadius,
 	gravity: c.cannonGravity, cooldownMs: c.cannonCooldownMs, speed: c.cannonSpeed, range: c.cannonRange, glowing: true,
 })
 const WEAPONS = {
@@ -7625,7 +7629,15 @@ const updateMounts = (jet) => {
 	}
 }
 
+// しばらく撃たれていない戦車と砲台を、少しずつ直す
+const isRepairing = (jet, { repairDelayMs }, now) => jet.hp < jet.type.hp && now - (jet.hurtAt || 0) > repairDelayMs
+const repairSlowly = (jet, settings, now) => {
+	if (tickCount % 20 === 0 && jet.state !== "wreck" && isRepairing(jet, settings, now)) {
+		jet.hp = Math.min(jet.type.hp, jet.hp + settings.repairPerSec)
+	}
+}
 const tickTank = (jet, now, dt) => {
+	repairSlowly(jet, CFG.tank, now)
 	const c = jet.type.drive
 	dropLostRiders(jet, now)
 	const crew = crewOf(jet)
@@ -7742,9 +7754,7 @@ const tickTurret = (jet, now, dt) => {
 		parkTank(jet, now)
 		refreshInteraction(jet)
 	}
-	if (tickCount % 20 === 0 && jet.hp < jet.type.hp && now - (jet.hurtAt || 0) > CFG.turret.repairDelayMs) {
-		jet.hp = Math.min(jet.type.hp, jet.hp + CFG.turret.repairPerSec)
-	}
+	repairSlowly(jet, CFG.turret, now)
 	if (jet.hp < jet.type.hp * 0.35 && tickCount % 5 === 0) {
 		darkSmoke(coreOf(jet), 0.4, 3)
 	}
@@ -7837,6 +7847,9 @@ const tankRows = (m, now) => {
 		? readyRow(cannon.shell.label, jet.cannonReadyAt, now)
 		: [jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
 	rows.push(flareRow(jet, now))
+	if (isRepairing(jet, CFG.tank, now)) {
+		rows.push(["自動修理中", GOOD])
+	}
 	return rows
 }
 const turretRows = (m, now) => {
@@ -8467,7 +8480,7 @@ const TEXTS = {
 		"速度  {0#}  {1}": "Speed  {0}  {1}", "速度  {0#} / {1#}": "Speed  {0} / {1}", "速度  {0#} / {1#}  ブレーキ": "Speed  {0} / {1}  Brake", "速度  {0#} / {1#}  自動前進": "Speed  {0} / {1}  Auto-drive",
 		"加速  Wキー": "Speed up  W key", "高度  {0#}": "Altitude  {0}", "視点  {0}": "View  {0}",
 		"空挺降下  Fキー": "Airdrop  F key", "離陸  Wキー": "Take off  W key", "空挺降下  乗客 {0#}人が降下できます": "Airdrop  {0} passenger(s) ready",
-		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "離れる  Fキー": "Leave  F key",
+		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "自動修理中": "Repairing", "離れる  Fキー": "Leave  F key",
 		"35mm対空機関砲  航空機に特効": "35mm Anti-Air Cannon  strong vs aircraft", "重機関銃  歩兵の足止め向け": "Heavy Machine Gun  strong vs infantry",
 	},
 }

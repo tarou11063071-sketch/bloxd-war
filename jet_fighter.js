@@ -7,7 +7,7 @@
 // 召喚   : !jet（!jet stealth）ステルス戦闘機   !jet attacker 対地攻撃機
 //          !jet transport（!transport）輸送機
 //          !tank 主力戦車   !tank light 軽戦車
-// 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降
+// 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
 // 共通   : 左クリックと右クリックで撃ち分け  G 爆弾  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
@@ -224,10 +224,10 @@ const CFG = {
 
 	// --- ステルス戦闘機の操縦アイテム（スロット0から6） ---
 	tools: [
-		{ act: "throttle", item: "Motor", name: "スロットル切替", desc: "右クリックするたびに、低速・巡航・全速を切り替える。W と S でも調整できる" },
+		{ act: "throttle", item: "Motor", name: "スロットル切替", desc: "右クリックするたびに、低速・巡航・全速を切り替える。W を押している間は全速、S で減速" },
 		{ act: "gun", item: "Ammo", name: "バルカン機銃", desc: "右クリック長押しで連射" },
-		{ act: "missile", item: "Siege Core", name: "空対地ミサイル", desc: "ブロックや敵に当たると爆発" },
-		{ act: "flare", item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" },
+		{ act: "missile", item: "Siege Core", name: "空対地ミサイル", desc: "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発" },
+		{ act: "flare", item: "Radiant Spark", name: "フレア", desc: "追尾ミサイルをかわし、少しの間ダメージを軽減" },
 		{ act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
 		{ act: "bomb", item: "Bouncy Bomb", name: "TNT爆弾", desc: "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる" },
 		{ act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元の武器に戻る" },
@@ -235,14 +235,14 @@ const CFG = {
 }
 
 const VIEW_TOOL = { act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元のスロットに戻る" }
-const FLARE_TOOL = { act: "flare", item: "Radiant Spark", name: "フレア", desc: "少しの間ダメージを軽減" }
+const FLARE_TOOL = { act: "flare", item: "Radiant Spark", name: "フレア", desc: "追尾ミサイルをかわし、少しの間ダメージを軽減" }
 const EJECT_TOOL = { act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" }
-const THROTTLE_TOOL = { act: "throttle", item: "Motor", name: "スロットル切替", desc: "右クリックするたびに、低速・巡航・全速を切り替える。W と S でも調整できる" }
+const THROTTLE_TOOL = { act: "throttle", item: "Motor", name: "スロットル切替", desc: "右クリックするたびに、低速・巡航・全速を切り替える。W を押している間は全速、S で減速" }
 const TANK_EXIT_TOOL = { act: "leave", item: "Cotton", name: "降車", desc: "戦車から降りる" }
 const ATTACKER_TOOLS = [
 	THROTTLE_TOOL,
 	{ act: "gun", item: "Ammo", name: "30mmガトリング砲", desc: "右クリック長押しで超高速連射。戦車に大ダメージ" },
-	{ act: "missile", item: "Siege Core", name: "対戦車ミサイル", desc: "戦車に特効のミサイル" },
+	{ act: "missile", item: "Siege Core", name: "対戦車ミサイル", desc: "照準に近い敵の兵器を追いかける。戦車に特効" },
 	FLARE_TOOL,
 	EJECT_TOOL,
 	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる" },
@@ -492,7 +492,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
 			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
-			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 機銃   右クリック ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる"],
+			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	attacker: {
@@ -504,7 +504,7 @@ const TYPES = {
 		crew: [{
 			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
 			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
-			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック ガトリング砲   右クリック 対戦車ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる"],
+			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	transport: {
@@ -621,8 +621,8 @@ const buttonsFor = ({ ground, fixed, flare, bomb }, index) => {
 	const drives = index === 0 && !fixed
 	return [
 		...(drives ? [
-			rideButton("forward", "arrow-up", ground ? "前へ" : "加速"),
-			rideButton("back", "caret-down", ground ? "後ろへ" : "減速"),
+			rideButton("forward", "arrow-up", ground ? "前へ" : "全速"),
+			rideButton("back", "caret-down", ground ? "後ろへ" : "減速・停止"),
 			rideButton("left", "arrow-left", "左へ"),
 			rideButton("right", "arrow-right", "右へ"),
 			...(ground ? [] : [rideButton("up", "arrow-up-from-line", "上昇")]),
@@ -3322,10 +3322,10 @@ const helpLines = ({ pid, jet, index, crew, mobile }) => {
 	if (hiddenHelp.has(pid)) {
 		return []
 	}
-	if (mobile) {
-		return ["移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ"]
-	}
 	const drives = index === 0 && !jet.type.fixed
+	if (mobile) {
+		return [...(drives && !jet.type.ground ? ["見ている方向へ自動で飛びます   ジャンプ 全速と巡航の切り替え"] : []), "移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ"]
+	}
 	return [...(drives ? [jet.type.ground ? TANK_KEYS : AIR_KEYS] : []), crew.guide[crew.guide.length - 1], "H 操作ガイドを消す"]
 }
 const showHelp = (m) => {
@@ -3841,23 +3841,24 @@ const TEXTS = {
 
 		// --- 視点とボタン ---
 		"標準": "Standard", "遠め": "Far", "照準器": "Gunsight", "コックピット": "Cockpit",
-		"前へ": "Forward", "後ろへ": "Backward", "加速": "Faster", "減速": "Slower", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
+		"前へ": "Forward", "後ろへ": "Backward", "減速・停止": "Slow / Stop", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
 		"フレア": "Flares", "スモーク": "Smoke",
 		"操作ガイド": "Controls Guide", "H 操作ガイドを消す": "H hides this guide",
+		"見ている方向へ自動で飛びます   ジャンプ 全速と巡航の切り替え": "Flies by itself where you look   Jump switches full speed and cruise",
 		"移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ": "Use the on-screen buttons to move, change view and exit   Pick a weapon slot, then tap to fire",
 
 		// --- 操縦アイテム ---
-		"スロットル切替": "Throttle", "右クリックするたびに、低速・巡航・全速を切り替える。W と S でも調整できる": "Right-click to cycle slow, cruise and full speed. W and S also adjust it",
+		"スロットル切替": "Throttle", "右クリックするたびに、低速・巡航・全速を切り替える。W を押している間は全速、S で減速": "Right-click to cycle slow, cruise and full speed. Hold W for full speed, S to slow down",
 		"バルカン機銃": "Vulcan Gun", "右クリック長押しで連射": "Hold right-click for automatic fire",
-		"空対地ミサイル": "Air-to-Ground Missile", "ブロックや敵に当たると爆発": "Explodes when it hits a block or an enemy",
-		"少しの間ダメージを軽減": "Reduces damage for a short time",
+		"空対地ミサイル": "Air-to-Ground Missile", "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発": "Homes in on the enemy vehicle near your crosshair and explodes on impact",
+		"追尾ミサイルをかわし、少しの間ダメージを軽減": "Shakes off homing missiles and reduces damage for a short time",
 		"緊急脱出": "Eject", "機体から脱出し、グライダーで降りる": "Eject from the aircraft and glide down",
 		"TNT爆弾": "TNT Bomb", "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる": "Falls with your momentum. Hold to carpet-bomb. The G key drops it with any weapon selected",
 		"選ぶだけで視点が切り替わり、元の武器に戻る": "Select it to change the view, then you return to your weapon",
 		"選ぶだけで視点が切り替わり、元のスロットに戻る": "Select it to change the view, then you return to your slot",
 		"降車": "Exit Tank", "戦車から降りる": "Leave the tank",
 		"30mmガトリング砲": "30mm Gatling Gun", "右クリック長押しで超高速連射。戦車に大ダメージ": "Hold right-click for very rapid fire. Heavy damage to tanks",
-		"対戦車ミサイル": "Anti-Tank Missile", "戦車に特効のミサイル": "Extra damage to tanks",
+		"対戦車ミサイル": "Anti-Tank Missile", "照準に近い敵の兵器を追いかける。戦車に特効": "Homes in on the enemy vehicle near your crosshair. Extra damage to tanks",
 		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる": "Sets off a series of blasts over a wide area. The G key drops it with any weapon selected",
 		"空挺降下": "Airdrop", "機体から飛び降り、グライダーで滑空する": "Jump out and glide down",
 		"120mm榴弾砲": "120mm Cannon", "主砲。着弾すると爆発する。わずかに落ちながら飛ぶ": "Main gun. Explodes on impact. The shell drops slightly in flight",
@@ -3873,9 +3874,9 @@ const TEXTS = {
 		"見ている方向へ自動で飛びます。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
 		"W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります": "W/A/S/D drive relative to where you look. A and D turn that way, S backs up",
 		"ステルス戦闘機に搭乗しました。{0}": "You are flying the Stealth Fighter. {0}",
-		"左クリック 機銃   右クリック ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる": "Left-click gun   Right-click missile   G bombs (hold)   R flares   V view   F exit",
+		"左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる": "Left-click gun   Right-click homing missile   G bombs (hold)   R flares   V view   F exit",
 		"対地攻撃機に搭乗しました。{0}": "You are flying the Attack Jet. {0}",
-		"左クリック ガトリング砲   右クリック 対戦車ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる": "Left-click gatling gun   Right-click anti-tank missile   G cluster bombs   R flares   V view   F exit",
+		"左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる": "Left-click gatling gun   Right-click homing missile   G cluster bombs   R flares   V view   F exit",
 		"輸送機の操縦席に乗りました。仲間が乗るのを待ち、W かジャンプキーで離陸します。{0}": "You are piloting the Transport Plane. Wait for teammates to board, then take off with W or jump. {0}",
 		"R フレア   V 視点   F 降りる。着地して止まると、また仲間を乗せられます": "R flares   V view   F exit. Land and stop to pick up teammates again",
 		"輸送機に乗りました。F キーで、いつでも飛び降りてグライダーで滑空できます。V で視点切替": "You boarded the Transport Plane. Press F at any time to jump out and glide. V changes the view",

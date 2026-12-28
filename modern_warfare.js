@@ -64,6 +64,9 @@ const CFG = {
 	// 陣営ごとに使える兵器と、同時に出せる数（戦車は2種類の合計、戦闘機も2種類の合計で数える）
 	hqSorties: { red: { tank: 3, lightTank: 3, car: 3, attacker: 2, stealth: 2, transport: 1 }, blue: { tank: 2, lightTank: 2, car: 3, stealth: 2 } },
 
+	// --- 名前の表示 ---
+	nameTagDist: 20, // 頭の上の名前は、この距離（ブロック）より近い人にだけ見える。味方も敵も同じ。0 なら、いつでも見える
+
 	// --- 復活 ---
 	respawnSec: 3, // チームデスマッチ
 	// 試合の始めに、全員が持っているブロックと数。倒れても、使っていない分は残る
@@ -82,7 +85,7 @@ const CFG = {
 
 	// --- 兵器の出撃枠（jet は、ステルス戦闘機と対地攻撃機の合計） ---
 	// 撃墜されるか空中で脱出すると、lostCooldownSec 秒で自動的に復活する。price のコインを払えば、待たずにすぐ出撃できる
-	jet: { maxPerTeam: 3, lostCooldownSec: 120, price: { stealth: 60, attacker: 80 } },
+	jet: { maxPerTeam: 3, lostCooldownSec: 40, price: { stealth: 60, attacker: 80 } },
 	transport: { maxPerTeam: 1, lostCooldownSec: 60 },
 	// 戦車（主力戦車と軽戦車の合計）は、lossesBeforeCooldown 両を失うまでは、すぐ次を出せる。その数に達すると復活待ちになり、数え直す
 	tank: { maxPerTeam: 3, lostCooldownSec: 60, lossesBeforeCooldown: 2 },
@@ -497,6 +500,9 @@ const setLabel = (target, key, value) => {
 	labels.set(target, { ...labels.get(target), [key]: label })
 	api.setTargetedPlayerSettingForEveryone(target, key, translate(CFG.language, value), true)
 	otherLanguageViewers().forEach((viewer) => sendLabel(viewer, target, key, label))
+	if (key === "nameTagInfo") {
+		forgetTag(target)
+	}
 }
 // 標準の言語の人には要らず、ほかの言語の人にだけ重ねて送る文字
 const setExtraLabel = (target, key, value) => {
@@ -504,8 +510,44 @@ const setExtraLabel = (target, key, value) => {
 	labels.set(target, { ...labels.get(target), [key]: label })
 	otherLanguageViewers().forEach((viewer) => sendLabel(viewer, target, key, label))
 }
-const showLabelsTo = (viewer) =>
+const showLabelsTo = (viewer) => {
 	labels.forEach((settings, target) => Object.entries(settings).forEach(([key, label]) => sendLabel(viewer, target, key, label)))
+	tagViews.delete(viewer)
+}
+
+// 頭の上の名前は、近くの人にだけ見せる。距離の設定は無いので、見る人ごとに、遠い人の名前を空にする
+const tagViews = new Map() // 見る人のID -> { 相手のID -> 名前を見せているか }
+const NO_TAG = { backgroundColor: "rgba(0, 0, 0, 0)", content: [{ str: " " }], subtitle: [], healthbar: { display: "never" } }
+const updateTagRange = () => {
+	if (CFG.nameTagDist <= 0) {
+		return
+	}
+	const people = api.getPlayerIds().map((id) => ({ id, pos: api.getPosition(id) }))
+	for (const viewer of people) {
+		const shown = tagViews.get(viewer.id) || new Map()
+		tagViews.set(viewer.id, shown)
+		for (const { id, pos } of people) {
+			const label = (labels.get(id) || {}).nameTagInfo
+			if (id === viewer.id || !label) {
+				continue
+			}
+			// 境目で点滅しないよう、消すときは少し遠くまで待つ
+			const gap = Math.hypot(pos[0] - viewer.pos[0], pos[1] - viewer.pos[1], pos[2] - viewer.pos[2])
+			const near = gap <= CFG.nameTagDist + (shown.get(id) ? 2 : 0)
+			if (near === shown.get(id)) {
+				continue
+			}
+			shown.set(id, near)
+			if (near) {
+				sendLabel(viewer.id, id, "nameTagInfo", label)
+			} else {
+				safe(() => api.setOtherEntitySetting(viewer.id, id, "nameTagInfo", NO_TAG))
+			}
+		}
+	}
+}
+// 名前を送り直すと、消してあった人にも見えるので、次に調べるときに消し直す
+const forgetTag = (target) => tagViews.forEach((shown) => shown.delete(target))
 // 兵器コードから使う関数
 globalThis.localizeWar = localize
 globalThis.setWarLabel = setLabel
@@ -1661,7 +1703,7 @@ const endMatch = (winner, now) => {
 			addStats(id, { coins: won ? CFG.coins.win : CFG.coins.join, wins: won ? 1 : 0 })
 		})
 	}
-	removeGuns()
+	callVehicle("clearVehicles") // 残った戦車・航空機・固定砲台・飛んでいる弾を、試合が終わった時点で全部消す
 	clearCars()
 	repairStage()
 	saveAll()
@@ -4373,6 +4415,7 @@ const everySecond = (now) => {
 	}
 }
 
+let nextTagAt = 0 // 名前を見せる相手を、次に調べる時刻
 const warTick = () => {
 	const now = api.now()
 	if (!started) {
@@ -4409,6 +4452,10 @@ const warTick = () => {
 		if (playing() && mode.advance) {
 			safe(() => mode.advance(sec))
 		}
+	}
+	if (now >= nextTagAt) {
+		nextTagAt = now + 250
+		safe(updateTagRange)
 	}
 	if (now >= nextSecondAt) {
 		// 処理が遅れても、続けて何回分も進めない
@@ -4536,6 +4583,8 @@ onPlayerLeave = (playerId) => {
 	}
 	delete teamOf[playerId]
 	labels.delete(playerId)
+	tagViews.delete(playerId)
+	forgetTag(playerId)
 }
 
 onClose = () => {

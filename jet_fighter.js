@@ -208,7 +208,7 @@ const CFG = {
 	maxJets: 10, // 同時に存在できる航空機の数
 	maxProjectiles: 60, // 同時に飛べるミサイルと爆弾の合計（1発につきメッシュ1個）
 	boardRange: 6,
-	parkedDespawnMs: 120000, // 誰も乗っていない機体が自動で消えるまでの時間
+	parkedDespawnMs: 60000, // 誰も乗っていない戦車と機体が、自動で消えるまでの時間
 	keepJetWhenLanded: false, // true で、着陸して降りたときに機体を残す
 	summonCooldownMs: 2000,
 	ignorePvpSetting: true, // false で、canAttack が許可された相手にだけダメージを与える

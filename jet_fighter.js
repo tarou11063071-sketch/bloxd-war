@@ -49,7 +49,7 @@ const CFG = {
 	maxAltitude: 220, // これより上には上昇できない
 
 	// --- 機体 ---
-	jetHp: 200,
+	jetHp: 240,
 	jetScale: 1.4, // 機体の大きさ。操縦席に体が収まるよう 1.3 以上を推奨
 	incomingDamageMult: 1, // 乗員が受けるはずだったダメージを機体HPへ移すときの倍率
 	crashDamagePerSpeed: 0.8, // 地形衝突ダメージ = 衝突時の速度 x この値
@@ -102,7 +102,7 @@ const CFG = {
 
 	// --- 対地攻撃機（!jet attacker） ---
 	attacker: {
-		hp: 320,
+		hp: 380,
 		hoverSpeed: 4,
 		cruiseSpeed: 15,
 		afterburnerSpeed: 26,
@@ -130,18 +130,19 @@ const CFG = {
 	},
 
 	// --- 輸送機（!jet transport / !transport） ---
-	transport: { hp: 420, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
+	transport: { hp: 500, hoverSpeed: 4, cruiseSpeed: 16, afterburnerSpeed: 23, scale: 1 },
 
 	// --- 主力戦車（!tank） ---
 	maxTanks: 6, // 同時に存在できる戦車の数（2種類の合計）
 	tank: {
-		hp: 900,
+		hp: 600, // 撃たれても自動では直らない
 		maxSpeed: 12,
 		reverseSpeed: 6,
 		accel: 9, // 1秒で増える速さ
 		brake: 18, // しゃがみキーで1秒に減る速さ
 		turnRate: 1.6, // 車体が1秒に回る角度（ラジアン）
 		turretRate: 3.4, // 砲塔が1秒に回る角度（ラジアン）
+		maxElevation: 10, // 主砲・機銃・重機関銃を、水平からこの角度（度）より上へは向けられない。空の航空機をねらえないようにする
 		bulletDamageMult: 0.06, // 銃弾や近接攻撃を受けたときの倍率。爆発はそのまま受ける
 		cannonDamage: 160, // 120mm榴弾砲
 		cannonTankMult: 1.5, // 敵の戦車と砲台に当てたときの倍率
@@ -161,8 +162,6 @@ const CFG = {
 		smokeMs: 5000, // スモークでダメージを減らす時間
 		smokeCooldownMs: 12000,
 		smokeDamageMult: 0.25,
-		repairPerSec: 20, // しばらく撃たれていない戦車が、1秒に回復するHP（2種類とも）
-		repairDelayMs: 8000, // 最後に撃たれてから、回復が始まるまでの時間
 		views: [
 			{ name: "標準", zoom: 11, lift: 2.5 },
 			{ name: "遠め", zoom: 18, lift: 4.5 },
@@ -172,13 +171,14 @@ const CFG = {
 
 	// --- 軽戦車（!tank light）。1人乗り。速いが、装甲と主砲は主力戦車より弱い ---
 	lightTank: {
-		hp: 520,
+		hp: 350,
 		maxSpeed: 17,
 		reverseSpeed: 7,
 		accel: 13,
 		brake: 22,
 		turnRate: 2.2,
 		turretRate: 4.2,
+		maxElevation: 10,
 		bulletDamageMult: 0.1,
 		cannonDamage: 85,
 		cannonTankMult: 1.4,
@@ -1918,7 +1918,7 @@ const fireGun = (m, now) => {
 	const { gun, muzzles, gunMount } = crew
 	m.barrel = (m.barrel + 1) % muzzles.length
 	const muzzle = pointOn(jet, muzzles[m.barrel], gunMount)
-	const dir = jitter(aimFrom(m, muzzle, gun), gun.spread)
+	const dir = jitter(limitElevation(jet, aimFrom(m, muzzle, gun)), gun.spread)
 	const target = findTarget(muzzle, dir, gun.range, pid, jet, gun.hitRadius)
 	const reach = target ? target.dist : gun.range
 	const wall = blockDistance(muzzle, dir, reach)
@@ -2072,10 +2072,13 @@ const fireCannon = (m, held, now) => {
 	const barrel = [gunMat[2], gunMat[5], gunMat[8]]
 	const wanted = norm(sub(target, muzzle), barrel)
 	// 砲塔の旋回が視線に追いついていなければ、砲身の向きへそのまま飛ぶ
-	const dir = dot(wanted, barrel) > 0.96 ? wanted : barrel
+	const aimed = dot(wanted, barrel) > 0.96 ? wanted : barrel
+	const dir = limitElevation(jet, aimed)
 	const flightTime = len(sub(target, muzzle)) / shell.speed
 	const vel = dir.map((v) => v * shell.speed)
-	vel[1] += (shell.gravity * flightTime) / 2
+	if (dir === aimed) {
+		vel[1] += (shell.gravity * flightTime) / 2
+	}
 	const shot = launch(m, shell, muzzle, vel, now)
 	if (!shot) {
 		return
@@ -3101,9 +3104,35 @@ const readTankInput = (jet) => {
 	return { move: back ? -pace : pace, turn: clamp(diff * 2.5, -1, 1) }
 }
 
+// 戦車の武器を向けられる、いちばん上の角度。坂では、坂に沿って撃てる所まで上がる
+const maxElevation = (jet, dir) => {
+	const top = [jet.mat[1], jet.mat[4], jet.mat[7]] // 車体の真上の向き
+	const flat = Math.hypot(dir[0], dir[2]) || 1
+	const slope = Math.atan2(-(top[0] * dir[0] + top[2] * dir[2]) / flat, top[1])
+	return Math.max(jet.type.drive.maxElevation * DEG, slope)
+}
+// 戦車の武器の向きを、上へ向けられる角度までに抑える。航空機と固定砲台には、この制限は無い
+const limitElevation = (jet, dir) => {
+	if (!jet.type.drive) {
+		return dir
+	}
+	const limit = maxElevation(jet, dir)
+	if (Math.asin(clamp(dir[1], -1, 1)) <= limit) {
+		return dir
+	}
+	const flat = Math.hypot(dir[0], dir[2])
+	const ahead = flat > 0.001 ? [dir[0] / flat, dir[2] / flat] : [Math.sin(jet.yaw), Math.cos(jet.yaw)]
+	return [ahead[0] * Math.cos(limit), Math.sin(limit), ahead[1] * Math.cos(limit)]
+}
+// 視線が、武器を向けられる角度より上を向いているか
+const looksTooHigh = ({ jet, pid }) => {
+	const dir = norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+	return limitElevation(jet, dir) !== dir
+}
+
 // 車体から見た、乗員の視線の角度
 const lookFrom = (jet, m) => {
-	const d = matTVec(jet.mat, norm(api.getPlayerFacingInfo(m.pid).dir, jet.forward))
+	const d = matTVec(jet.mat, limitElevation(jet, norm(api.getPlayerFacingInfo(m.pid).dir, jet.forward)))
 	return { yaw: Math.atan2(d[0], d[2]), pitch: Math.asin(clamp(d[1], -1, 1)) }
 }
 const slew = (from, to, max) => from + clamp(nearAngle(to - from, 0), -max, max)
@@ -3140,15 +3169,13 @@ const updateMounts = (jet) => {
 	}
 }
 
-// しばらく撃たれていない戦車と砲台を、少しずつ直す
-const isRepairing = (jet, { repairDelayMs }, now) => jet.hp < jet.type.hp && now - (jet.hurtAt || 0) > repairDelayMs
-const repairSlowly = (jet, settings, now) => {
-	if (tickCount % 20 === 0 && jet.state !== "wreck" && isRepairing(jet, settings, now)) {
-		jet.hp = Math.min(jet.type.hp, jet.hp + settings.repairPerSec)
+// しばらく撃たれていない固定砲台を、少しずつ直す。戦車は直らない
+const repairTurret = (jet, now) => {
+	if (tickCount % 20 === 0 && jet.hp < jet.type.hp && now - (jet.hurtAt || 0) > CFG.turret.repairDelayMs) {
+		jet.hp = Math.min(jet.type.hp, jet.hp + CFG.turret.repairPerSec)
 	}
 }
 const tickTank = (jet, now, dt) => {
-	repairSlowly(jet, CFG.tank, now)
 	const c = jet.type.drive
 	dropLostRiders(jet, now)
 	const crew = crewOf(jet)
@@ -3265,7 +3292,7 @@ const tickTurret = (jet, now, dt) => {
 		parkTank(jet, now)
 		refreshInteraction(jet)
 	}
-	repairSlowly(jet, CFG.turret, now)
+	repairTurret(jet, now)
 	if (jet.hp < jet.type.hp * 0.35 && tickCount % 5 === 0) {
 		darkSmoke(coreOf(jet), 0.4, 3)
 	}
@@ -3363,8 +3390,8 @@ const tankRows = (m, now) => {
 		? readyRow(cannon.shell.label, jet.cannonReadyAt, now)
 		: [jet.pilot ? "12.7mm重機関銃  全周射撃" : "操縦手がいません", jet.pilot ? GOOD : WARN])
 	rows.push(flareRow(jet, now))
-	if (isRepairing(jet, CFG.tank, now)) {
-		rows.push(["自動修理中", GOOD])
+	if (looksTooHigh(m)) {
+		rows.push(["これより上は撃てません", WARN])
 	}
 	return rows
 }
@@ -4011,7 +4038,7 @@ const TEXTS = {
 		"速度  {0#}  {1}": "Speed  {0}  {1}", "速度  {0#} / {1#}": "Speed  {0} / {1}", "速度  {0#} / {1#}  ブレーキ": "Speed  {0} / {1}  Brake", "速度  {0#} / {1#}  自動前進": "Speed  {0} / {1}  Auto-drive",
 		"発進・加速  Wキー": "Go / boost  W key", "ロックオン  {0}": "Lock-on  {0}", "高度  {0#}": "Altitude  {0}", "視点  {0}": "View  {0}",
 		"空挺降下  Fキー": "Airdrop  F key", "離陸  Wキー": "Take off  W key", "空挺降下  乗客 {0#}人が降下できます": "Airdrop  {0} passenger(s) ready",
-		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "自動修理中": "Repairing", "離れる  Fキー": "Leave  F key",
+		"12.7mm重機関銃  全周射撃": "12.7mm Machine Gun  360 degrees", "操縦手がいません": "No driver", "これより上は撃てません": "Cannot aim any higher", "離れる  Fキー": "Leave  F key",
 		"35mm対空機関砲  航空機に特効": "35mm Anti-Air Cannon  strong vs aircraft", "重機関銃  歩兵の足止め向け": "Heavy Machine Gun  strong vs infantry",
 	},
 }

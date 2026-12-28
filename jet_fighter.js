@@ -9,7 +9,7 @@
 //          !tank 主力戦車   !tank light 軽戦車
 // 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
-// 共通   : 左クリックと右クリックで撃ち分け  G 爆弾  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
+// 共通   : 左クリック 爆弾・主砲  右クリック ミサイル・機銃  G 航空機の機銃  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
@@ -21,10 +21,14 @@
 // ============================================================================
 const CFG = {
 	// --- 操作キー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp、Space など）。下降は、しゃがみキー（Shift）で固定 ---
-	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", bomb: "KeyG", view: "KeyV", exit: "KeyF", help: "KeyH" },
+	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", gun: "KeyG", view: "KeyV", exit: "KeyF", help: "KeyH" },
 
 	// --- 飛行の手助け ---
 	autoCruise: true, // 離陸後は、何も押さなくても巡航の速さで飛ぶ。false なら、キーを離したときの速さを保つ
+	levelFlight: true, // 下を見ても高度を保って飛ぶ。飛んだまま地上をねらえる。下降は、しゃがみ（Shift）で行う
+	bombAim: true, // 爆弾が、照準の指す地面へ向かって落ちる。false なら、機体の勢いのまま落ちる
+	bombSteer: 28, // 爆弾の向きを変えられる強さ（ブロック毎秒）。大きいほど、離れた所をねらえる
+	bombSnap: 9, // ねらった所からこの距離までに敵がいれば、そこへ落とす。0 なら合わせない
 	autoAvoid: true, // 地面・山・建物にぶつかる前に、自動で上昇する。しゃがみ（Shift）で下降している間は、地面へ降りられる
 	avoidHeight: 4, // 自動で保つ、地面からの高さ
 	lockAngle: 9, // 照準からこの角度（度）までにいる敵の兵器を、ミサイルがねらう。0 なら追尾しない
@@ -77,11 +81,11 @@ const CFG = {
 	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
 	bombLoad: 40, // 積める数
 	bombRearmSec: 4, // 地面の近くで止まっているとき、空から満タンまで補給するのにかかる秒数
-	bombAirRearmSec: 30, // 飛んでいる間の補給にかかる秒数。落としていない間に進む
+	bombAirRearmSec: 20, // 飛んでいる間の補給にかかる秒数。落としていない間に進む
 	bombCooldownMs: 100, // 長押しでこの間隔ごとに連続投下
 	bombBreakBlocks: false, // true で着弾点のブロックを破壊する（戦場では同上）
 	bombBreakRadius: 3,
-	bombSight: true, // 爆弾を選んでいる間、着弾予想地点に赤い印を出す
+	bombSight: true, // 爆弾が残っている間、落ちる場所に赤い輪を出す
 
 	// --- 爆発と遮へい物 ---
 	coverDamageMult: 0.1, // 爆発との間がブロックで完全にふさがれている人へのダメージの倍率。防空壕や塹壕で身を守れる
@@ -229,7 +233,7 @@ const CFG = {
 		{ act: "missile", item: "Siege Core", name: "空対地ミサイル", desc: "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発" },
 		{ act: "flare", item: "Radiant Spark", name: "フレア", desc: "追尾ミサイルをかわし、少しの間ダメージを軽減" },
 		{ act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
-		{ act: "bomb", item: "Bouncy Bomb", name: "TNT爆弾", desc: "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる" },
+		{ act: "bomb", item: "Bouncy Bomb", name: "TNT爆弾", desc: "赤い輪の所に落ちる。長押しで次々に投下。どの武器を選んでいても左クリックで落とせる" },
 		{ act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元の武器に戻る" },
 	],
 }
@@ -245,7 +249,7 @@ const ATTACKER_TOOLS = [
 	{ act: "missile", item: "Siege Core", name: "対戦車ミサイル", desc: "照準に近い敵の兵器を追いかける。戦車に特効" },
 	FLARE_TOOL,
 	EJECT_TOOL,
-	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる" },
+	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても左クリックで落とせる" },
 	VIEW_TOOL,
 ]
 const TRANSPORT_TOOLS = [THROTTLE_TOOL, FLARE_TOOL, EJECT_TOOL, VIEW_TOOL]
@@ -479,7 +483,7 @@ const turretType = (info, crew) => ({
 	...info,
 	crew: [{ role: "射手", seat: [0, 1.6, 0], leftAct: crew.gun ? "gun" : "cannon", firstSlot: 0, ...crew }],
 })
-const AIR_KEYS = "見ている方向へ自動で飛びます。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸"
+const AIR_KEYS = "見ている方向へ自動で飛びます。下を見ても高度は下がりません。W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸"
 const TANK_KEYS = "W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります"
 const PASSENGER_SEATS = [[0.6, 0.35, 1.7], [-0.6, 0.35, 0.9], [0.6, 0.35, -0.4], [-0.6, 0.35, -1.2], [0.6, 0.35, -2.5]]
 const TYPES = {
@@ -490,9 +494,9 @@ const TYPES = {
 		exhausts: [[0.62, 0, -3.8], [-0.62, 0, -3.8]], wingtips: [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]], tailAt: [0, 0.1, -4],
 		missile: WEAPONS.missile, missileAt: [1.6, -0.4, 1], bomb: WEAPONS.bomb, bombAt: [0, -0.7, -0.6], flare: AIR_FLARE, exits: [[1.8, 0, 0]],
 		crew: [{
-			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
+			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 2, mobileSlot: 5,
 			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
-			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる"],
+			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック 追尾ミサイル   G 機銃   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	attacker: {
@@ -502,9 +506,9 @@ const TYPES = {
 		exhausts: [[0.92, 0.72, -2.9], [-0.92, 0.72, -2.9]], wingtips: [[4.7, -0.2, -0.4], [-4.7, -0.2, -0.4]], tailAt: [0, 0.6, -3],
 		missile: WEAPONS.antiTank, missileAt: [2.6, -0.5, 0.8], bomb: WEAPONS.cluster, bombAt: [0, -0.9, 0], flare: AIR_FLARE, exits: [[1.8, 0, 2.4]],
 		crew: [{
-			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
+			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 2, mobileSlot: 5,
 			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
-			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる"],
+			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック 追尾ミサイル   G ガトリング砲   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	transport: {
@@ -626,7 +630,7 @@ const buttonsFor = ({ ground, fixed, flare, bomb }, index) => {
 			rideButton("left", "arrow-left", "左へ"),
 			rideButton("right", "arrow-right", "右へ"),
 			...(ground ? [] : [rideButton("up", "arrow-up-from-line", "上昇")]),
-			...(bomb ? [rideButton("bomb", "Bouncy Bomb", bomb.label)] : []),
+			...(bomb ? [rideButton("gun", "Ammo", "機銃")] : []),
 			rideButton("flare", ground ? "Coal" : "Radiant Spark", flare.label),
 		] : []),
 		rideButton("view", "Focus Lens", "視点切替"),
@@ -1876,8 +1880,8 @@ const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
 // ============================================================================
 // 9. 武装
 // ============================================================================
-// 画面中央が指している地点。exact なら、壁や地面までの距離も測る
-const aimPoint = (m, range, radius, exact) => {
+// 画面中央の線。start は、その線の上で機体の横にあたる位置
+const aimLine = (m) => {
 	const { jet, pid } = m
 	const info = api.getPlayerFacingInfo(pid)
 	const dir = norm(info.dir, jet.forward)
@@ -1886,7 +1890,12 @@ const aimPoint = (m, range, radius, exact) => {
 	const rel = sub(info.camPos, add(api.getPosition(pid), [0, EYE_HEIGHT, 0], 1))
 	const raised = rel[1] - dot(rel, dir) * dir[1] > (lift * (1 - dir[1] * dir[1])) / 2
 	const cam = raised ? info.camPos : add(info.camPos, [0, lift, 0], 1)
-	const start = add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir)))
+	return { start: add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir))), dir }
+}
+// 画面中央が指している地点。exact なら、壁や地面までの距離も測る
+const aimPoint = (m, range, radius, exact) => {
+	const { jet, pid } = m
+	const { start, dir } = aimLine(m)
 	const target = findTarget(start, dir, range, pid, jet, radius)
 	const wall = exact ? blockDistance(start, dir, target ? target.dist : range) : -1
 	return add(start, dir, wall >= 0 ? Math.max(wall, 2) : target ? Math.max(target.dist, 6) : range)
@@ -1899,7 +1908,7 @@ const tickGun = (m, now) => {
 	if (left && m.crew.leftAct === "cannon") {
 		fireCannon(m, true, now)
 	}
-	if (m.crew.gun && (now < m.gunUntil || (left && m.crew.leftAct === "gun")) && now >= m.nextShotAt) {
+	if (m.crew.gun && (now < m.gunUntil || m.keys.has("gun") || (left && m.crew.leftAct === "gun")) && now >= m.nextShotAt) {
 		m.nextShotAt = now + m.crew.gun.intervalMs - 5
 		fireGun(m, now)
 	}
@@ -2101,7 +2110,8 @@ const dropBomb = (m, held, now) => {
 		return
 	}
 	jet.bombReadyAt = now + bomb.cooldownMs
-	const shot = launch(m, bomb, pointOn(jet, bombAt), jet.order.slice(), now)
+	const from = pointOn(jet, bombAt)
+	const shot = launch(m, bomb, from, bombVelocity(m, from), now)
 	if (shot) {
 		jet.bombs--
 		jet.rearmAt = now
@@ -2131,10 +2141,52 @@ const rearmBombs = (jet, now) => {
 }
 // dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
 const fallMove = (vel, gravity, dt) => [vel[0] * dt, vel[1] * dt - (gravity * dt * dt) / 2, vel[2] * dt]
-const drawBombSight = (jet) => {
+// 爆弾の最初の速さ。照準の指す地面（近くに敵がいれば、その敵）へ届くように決める。空を見ているときは、機体の勢いのまま落とす
+const bombVelocity = (m, from) => {
+	const { jet, pid } = m
+	const vel = jet.order.slice()
+	if (!CFG.bombAim) {
+		return vel
+	}
+	const { start, dir } = aimLine(m)
+	const far = blockDistance(start, dir, 160)
+	if (far < 0) {
+		return vel
+	}
+	const { gravity } = jet.type.bomb
+	vel[1] = Math.min(vel[1], 0)
+	// from から at まで落ちる時間で、横に進むべき速さ。向きを変えられる強さを超える分は届かない
+	const reach = (at) => {
+		const drop = Math.max(from[1] - at[1], 1)
+		const time = (vel[1] + Math.sqrt(vel[1] * vel[1] + 2 * gravity * drop)) / gravity
+		const turn = [(at[0] - from[0]) / time - vel[0], 0, (at[2] - from[2]) / time - vel[2]]
+		const power = len(turn)
+		const out = add(vel, turn, power > CFG.bombSteer ? CFG.bombSteer / power : 1)
+		return { out, spot: [from[0] + out[0] * time, at[1], from[2] + out[2] * time] }
+	}
+	const aimed = reach(add(start, dir, far))
+	let best = null
+	let limit = CFG.bombSnap
+	const consider = (at) => {
+		const gap = Math.hypot(at[0] - aimed.spot[0], at[2] - aimed.spot[2])
+		if (gap < limit && at[1] < from[1] - 2 && Math.abs(at[1] - aimed.spot[1]) < 12) {
+			limit = gap
+			best = at
+		}
+	}
+	getTargets().filter((t) => t.id !== pid && !isAlly(pid, t.id)).forEach((t) => consider(t.feet))
+	for (const other of jets) {
+		if (other !== jet && other.state !== "wreck" && !isAllyJet(pid, other)) {
+			consider(other.center)
+		}
+	}
+	return best ? reach(best).out : aimed.out
+}
+const drawBombSight = (m) => {
+	const { jet } = m
 	const { bomb, bombAt } = jet.type
 	let pos = pointOn(jet, bombAt)
-	const vel = jet.order.slice()
+	const vel = bombVelocity(m, pos)
 	for (let t = 0; t < 6; t += 0.15) {
 		const move = fallMove(vel, bomb.gravity, 0.15)
 		const dir = norm(move, [0, -1, 0])
@@ -2436,8 +2488,8 @@ const pressKey = (m, key, now) => {
 		useFlare(m, now)
 	} else if (key !== "exit") {
 		m.keys.add(key)
-		if (key === "bomb" && jet.type.bomb && !jet.hold) {
-			dropBomb(m, false, now) // 短く押しても1発は落とす
+		if (key === "gun") {
+			m.gunUntil = Math.max(m.gunUntil, now + 200) // 短く押しても1発は出す
 		}
 	} else if (m.index === 0 && !jet.type.ground && isAirborne(jet) && now - m.exitAskedAt > 2500) {
 		// 空中で操縦席を離れると機体を失うので、押し間違いを防ぐ
@@ -2452,6 +2504,10 @@ const pressLeft = (m, now) => {
 	m.leftUntil = now + LEFT_HOLD_MS
 	if (m.crew.leftAct === "cannon") {
 		fireCannon(m, false, now)
+	} else if (m.crew.leftAct === "bomb") {
+		if (!m.jet.hold) {
+			dropBomb(m, false, now) // 短く押しても1発は落とす
+		}
 	} else {
 		m.gunUntil = Math.max(m.gunUntil, now + 200) // 短いクリックでも最低1発は出す
 	}
@@ -2724,7 +2780,11 @@ const tickFlight = (jet, now, dt) => {
 	if (jet.hold) {
 		Object.assign(jet, { cruising: false, liftOffAt: now + 100, takeoffUntil: now + 1100, graceUntil: now + 2000 })
 	}
-	const view = jet.hold ? jet.forward : norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+	let view = jet.hold ? jet.forward : norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+	if (CFG.levelFlight && view[1] < 0) {
+		// 真下を見ている間は、いまの向きのまま進む
+		view = Math.hypot(view[0], view[2]) > 0.1 ? norm([view[0], 0, view[2]], jet.forward) : norm([jet.forward[0], 0, jet.forward[2]], [0, 0, 1])
+	}
 
 	// 視線方向へ機首を寄せ、曲がる側へ機体を傾ける
 	const oldYaw = jet.yaw
@@ -2771,15 +2831,14 @@ const tickFlight = (jet, now, dt) => {
 		return
 	}
 	tickGun(m, now)
-	const bombing = m.keys.has("bomb") || now < (m.bombUntil || 0)
+	const bombing = (now < m.leftUntil && m.crew.leftAct === "bomb") || now < (m.bombUntil || 0)
 	if (jet.type.bomb && bombing && !jet.hold) {
 		dropBomb(m, true, now)
 	}
 	flightEffects(jet, now)
 	rearmBombs(jet, now)
-	const tool = tickCount % 4 === 0 && CFG.bombSight && jet.type.bomb ? m.crew.tools[api.getSelectedInventorySlotI(pid)] : null
-	if (tool && (tool.act === "bomb" || bombing)) {
-		drawBombSight(jet)
+	if (CFG.bombSight && tickCount % 4 === 0 && jet.type.bomb && jet.bombs > 0 && isAirborne(jet)) {
+		drawBombSight(m)
 	}
 	if (tickCount % 5 === 0) {
 		crewOf(jet).forEach((other) => updateHud(other, now))
@@ -3446,6 +3505,12 @@ const jetTick = (ms) => {
 // ============================================================================
 // 13. 入力とイベント
 // ============================================================================
+// チャットの命令で呼び出す。戦場では、ショップと同じ決まった場所から出し、そのまま乗せる
+const callOut = (pid, typeId, now) => {
+	if (findNearby(pid, TYPES[typeId]) || askWar("launchWarSortie", pid, typeId) !== true) {
+		summon(pid, typeId, now)
+	}
+}
 const COMMANDS = {
 	"!jet": (pid, now, word) => {
 		const typeId = word || "stealth"
@@ -3453,15 +3518,15 @@ const COMMANDS = {
 			say(pid, "!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機", "#ffcf6b")
 			return
 		}
-		summon(pid, typeId, now)
+		callOut(pid, typeId, now)
 	},
-	"!transport": (pid, now) => summon(pid, "transport", now),
+	"!transport": (pid, now) => callOut(pid, "transport", now),
 	"!tank": (pid, now, word) => {
 		if (word && word !== "light") {
 			say(pid, "!tank 主力戦車   !tank light 軽戦車", "#ffcf6b")
 			return
 		}
-		summon(pid, word ? "lightTank" : "tank", now)
+		callOut(pid, word ? "lightTank" : "tank", now)
 	},
 	"!eject": (pid, now) => {
 		if (riders.has(pid)) {
@@ -3616,6 +3681,14 @@ globalThis.dismissJet = (id) => {
 	removeOwnParked(id, true)
 }
 
+// 乗客を待っている味方の機体に乗せる。乗れたら true
+globalThis.joinWaitingJet = (id, typeId) => {
+	const jet = [...jets].find((j) => j.type === TYPES[typeId] && j.state === "active" && j.hold && !!j.team && j.team === askWar("getWarTeam", id) && j.crew.includes(null))
+	if (jet) {
+		boardJet(id, jet, api.now())
+	}
+	return riders.has(id)
+}
 // その場所の近くに機体があるか。戦場の修復で、機体をブロックに埋めないために使う
 globalThis.isVehicleNear = (pos, range) => [...jets].some((jet) => !jet.type.fixed && len(sub(jet.center, pos)) <= range)
 // 固定砲台を team の物として並べる。前に置いた砲台は、使っている人をその場に降ろして片付ける
@@ -3842,7 +3915,7 @@ const TEXTS = {
 		// --- 視点とボタン ---
 		"標準": "Standard", "遠め": "Far", "照準器": "Gunsight", "コックピット": "Cockpit",
 		"前へ": "Forward", "後ろへ": "Backward", "減速・停止": "Slow / Stop", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
-		"フレア": "Flares", "スモーク": "Smoke",
+		"機銃": "Gun", "フレア": "Flares", "スモーク": "Smoke",
 		"操作ガイド": "Controls Guide", "H 操作ガイドを消す": "H hides this guide",
 		"見ている方向へ自動で飛びます   ジャンプ 全速と巡航の切り替え": "Flies by itself where you look   Jump switches full speed and cruise",
 		"移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ": "Use the on-screen buttons to move, change view and exit   Pick a weapon slot, then tap to fire",
@@ -3853,13 +3926,13 @@ const TEXTS = {
 		"空対地ミサイル": "Air-to-Ground Missile", "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発": "Homes in on the enemy vehicle near your crosshair and explodes on impact",
 		"追尾ミサイルをかわし、少しの間ダメージを軽減": "Shakes off homing missiles and reduces damage for a short time",
 		"緊急脱出": "Eject", "機体から脱出し、グライダーで降りる": "Eject from the aircraft and glide down",
-		"TNT爆弾": "TNT Bomb", "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる": "Falls with your momentum. Hold to carpet-bomb. The G key drops it with any weapon selected",
+		"TNT爆弾": "TNT Bomb", "赤い輪の所に落ちる。長押しで次々に投下。どの武器を選んでいても左クリックで落とせる": "Lands on the red ring. Hold to carpet-bomb. Left-click drops it with any weapon selected",
 		"選ぶだけで視点が切り替わり、元の武器に戻る": "Select it to change the view, then you return to your weapon",
 		"選ぶだけで視点が切り替わり、元のスロットに戻る": "Select it to change the view, then you return to your slot",
 		"降車": "Exit Tank", "戦車から降りる": "Leave the tank",
 		"30mmガトリング砲": "30mm Gatling Gun", "右クリック長押しで超高速連射。戦車に大ダメージ": "Hold right-click for very rapid fire. Heavy damage to tanks",
 		"対戦車ミサイル": "Anti-Tank Missile", "照準に近い敵の兵器を追いかける。戦車に特効": "Homes in on the enemy vehicle near your crosshair. Extra damage to tanks",
-		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる": "Sets off a series of blasts over a wide area. The G key drops it with any weapon selected",
+		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても左クリックで落とせる": "Sets off a series of blasts over a wide area. Left-click drops it with any weapon selected",
 		"空挺降下": "Airdrop", "機体から飛び降り、グライダーで滑空する": "Jump out and glide down",
 		"120mm榴弾砲": "120mm Cannon", "主砲。着弾すると爆発する。わずかに落ちながら飛ぶ": "Main gun. Explodes on impact. The shell drops slightly in flight",
 		"同軸機銃": "Coaxial Machine Gun", "スモークランチャー": "Smoke Launcher", "煙を張り、少しの間ダメージを軽減": "Lays smoke and reduces damage for a short time",
@@ -3871,12 +3944,12 @@ const TEXTS = {
 		"脱出用グライダー": "Escape Glider", "降下用グライダー": "Drop Glider", "持っている間、見ている方向へ滑空する。着地すると消える": "Glides where you look while held. Disappears when you land",
 
 		// --- 乗ったときの案内 ---
-		"見ている方向へ自動で飛びます。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
+		"見ている方向へ自動で飛びます。下を見ても高度は下がりません。W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look and keeps its height when you look down. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
 		"W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります": "W/A/S/D drive relative to where you look. A and D turn that way, S backs up",
 		"ステルス戦闘機に搭乗しました。{0}": "You are flying the Stealth Fighter. {0}",
-		"左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる": "Left-click gun   Right-click homing missile   G bombs (hold)   R flares   V view   F exit",
+		"左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック 追尾ミサイル   G 機銃   R フレア   V 視点   F 降りる": "Left-click bombs (hold; they land on the red ring)   Right-click homing missile   G gun   R flares   V view   F exit",
 		"対地攻撃機に搭乗しました。{0}": "You are flying the Attack Jet. {0}",
-		"左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる": "Left-click gatling gun   Right-click homing missile   G cluster bombs   R flares   V view   F exit",
+		"左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック 追尾ミサイル   G ガトリング砲   R フレア   V 視点   F 降りる": "Left-click cluster bombs (they land on the red ring)   Right-click homing missile   G gatling gun   R flares   V view   F exit",
 		"輸送機の操縦席に乗りました。仲間が乗るのを待ち、W かジャンプキーで離陸します。{0}": "You are piloting the Transport Plane. Wait for teammates to board, then take off with W or jump. {0}",
 		"R フレア   V 視点   F 降りる。着地して止まると、また仲間を乗せられます": "R flares   V view   F exit. Land and stop to pick up teammates again",
 		"輸送機に乗りました。F キーで、いつでも飛び降りてグライダーで滑空できます。V で視点切替": "You boarded the Transport Plane. Press F at any time to jump out and glide. V changes the view",

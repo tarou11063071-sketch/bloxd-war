@@ -82,7 +82,7 @@ const CFG = {
 
 	// --- 兵器の出撃枠（jet は、ステルス戦闘機と対地攻撃機の合計） ---
 	// 撃墜されるか空中で脱出すると、lostCooldownSec 秒で自動的に復活する。price のコインを払えば、待たずにすぐ出撃できる
-	jet: { maxPerTeam: 3, lostCooldownSec: 120, runwayOnly: true, price: { stealth: 60, attacker: 80 } },
+	jet: { maxPerTeam: 3, lostCooldownSec: 120, price: { stealth: 60, attacker: 80 } },
 	transport: { maxPerTeam: 1, lostCooldownSec: 60 },
 	// 戦車（主力戦車と軽戦車の合計）は、lossesBeforeCooldown 両を失うまでは、すぐ次を出せる。その数に達すると復活待ちになり、数え直す
 	tank: { maxPerTeam: 3, lostCooldownSec: 60, lossesBeforeCooldown: 2 },
@@ -106,6 +106,7 @@ const CFG = {
 		blocksPerTick: 20, // 試合中に1tickで直す数
 		finalBlocksPerTick: 400, // 試合のあとに1tickで直す数
 	},
+	sortieRange: 35, // 前線で、復活する場所や前線のNPCからこの距離までなら、戦車や戦闘機を出せる。自陣の基地なら、どこからでも出せる
 	supplyRange: 8, // 補給NPCからこの距離までなら、物資を買える
 
 	// --- 戦闘区域 ---
@@ -143,11 +144,10 @@ const CFG = {
 			front: -174, // 基地の正面の壁
 			spawns: [[-193, 0, -4], [-193, 0, 0], [-193, 0, 4], [-190, 0, -4], [-190, 0, 0], [-190, 0, 4]],
 			supplyNpc: [-186, 1, -6],
-			jetNpc: [-191, 1, 37],
+			jetNpc: [-191, 1, 37], // 滑走路の横の、黄色い台の位置
 			jetPad: [-188, 0, 45], // 戦闘機が現れる場所。ここから敵陣の方向へ離陸する
 			transportPad: [-171, 0, 45], // 輸送機は、滑走路の先で仲間を待つ
 			runway: { x1: -198, x2: -164, z1: 40, z2: 49 },
-			tankNpc: [-191, 0, -16],
 			tankPads: [[-184, 0, -22], [-193, 0, -22], [-188, 0, -30]], // 先頭から順に、空いている所へ戦車が現れる
 			motorPool: { x1: -197, x2: -180, z1: -34, z2: -18 },
 			// ブロックを置くことも壊すこともできない範囲。復活する建物、滑走路、車両エリアと出口
@@ -194,11 +194,10 @@ const CFG = {
 				front: -214,
 				spawns: [[-233, 0, -4], [-233, 0, 0], [-233, 0, 4], [-230, 0, -4], [-230, 0, 0], [-230, 0, 4]],
 				supplyNpc: [-226, 1, -6],
-				jetNpc: [-231, 1, 27],
+				jetNpc: [-231, 1, 27], // 滑走路の横の、黄色い台の位置
 				jetPad: [-228, 0, 35],
 				transportPad: [-211, 0, 35],
 				runway: { x1: -238, x2: -204, z1: 30, z2: 39 },
-				tankNpc: [-231, 0, -16],
 				tankPads: [[-224, 0, -22], [-233, 0, -22], [-228, 0, -30]],
 				motorPool: { x1: -237, x2: -220, z1: -34, z2: -18 },
 				safe: [{ x1: -239, x2: -222, z1: -12, z2: 12 }, { x1: -239, x2: -203, z1: 25, z2: 41 }, { x1: -239, x2: -213, z1: -36, z2: -14 }],
@@ -207,10 +206,9 @@ const CFG = {
 				front: 214,
 				spawns: [[233, 16, -4], [233, 16, 0], [233, 16, 4], [230, 16, -4], [230, 16, 0], [230, 16, 4]],
 				supplyNpc: [226, 17, -6],
-				jetNpc: [231, 17, 27],
+				jetNpc: [231, 17, 27], // 滑走路の横の、黄色い台の位置
 				jetPad: [228, 16, 35],
 				runway: { x1: 204, x2: 238, z1: 30, z2: 39 },
-				tankNpc: [231, 16, -16],
 				tankPads: [[224, 16, -22], [233, 16, -22], [228, 16, -30]],
 				motorPool: { x1: 220, x2: 237, z1: -34, z2: -18 },
 				safe: [{ x1: 222, x2: 239, z1: -12, z2: 12, y: 16 }, { x1: 203, x2: 239, z1: 25, z2: 41, y: 16 }, { x1: 213, x2: 239, z1: -36, z2: -14, y: 16 }],
@@ -306,12 +304,12 @@ const STAT_NAMES = { kills: "キル", captures: "拠点占領", wins: "勝利", 
 
 // 出撃できる兵器。group は出撃枠の種類、キーは jet_fighter.js の機種名
 const SORTIES = {
-	stealth: { name: "ステルス戦闘機", group: "jet", icon: "fa-solid fa-rocket-launch", desc: "速い万能機。機銃・ミサイル・TNT爆弾40発。滑走路の近くで選ぶ" },
-	attacker: { name: "対地攻撃機", group: "jet", icon: "fa-solid fa-fire", desc: "遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ" },
-	transport: { name: "輸送機", group: "transport", icon: "fa-solid fa-person-falling-burst", desc: "6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ" },
-	tank: { name: "主力戦車", group: "tank", icon: "fa-solid fa-truck", desc: "2人乗り。頑丈で、120mm主砲と重機関銃を持つ。車両エリアの近くで選ぶ" },
-	lightTank: { name: "軽戦車", group: "tank", icon: "fa-solid fa-truck", desc: "1人乗り。速くて装填も早いが、装甲は薄い。車両エリアの近くで選ぶ" },
-	car: { name: "車", group: "car", icon: "fa-solid fa-gauge-high", desc: "速い移動用。武器は無い。壊れてもすぐ復活する。車両エリア（無い基地では滑走路）の近くで選ぶ" },
+	stealth: { name: "ステルス戦闘機", group: "jet", icon: "fa-solid fa-rocket-launch", desc: "速い万能機。機銃・ミサイル・TNT爆弾40発" },
+	attacker: { name: "対地攻撃機", group: "jet", icon: "fa-solid fa-fire", desc: "遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾" },
+	transport: { name: "輸送機", group: "transport", icon: "fa-solid fa-person-falling-burst", desc: "6人乗り。仲間を運び、空からグライダーで降下させる" },
+	tank: { name: "主力戦車", group: "tank", icon: "fa-solid fa-truck", desc: "2人乗り。頑丈で、120mm主砲と重機関銃を持つ" },
+	lightTank: { name: "軽戦車", group: "tank", icon: "fa-solid fa-truck", desc: "1人乗り。速くて装填も早いが、装甲は薄い" },
+	car: { name: "車", group: "car", icon: "fa-solid fa-gauge-high", desc: "速い移動用。武器は無い。壊れてもすぐ復活する" },
 }
 
 const SPAWN_CHOICES = {
@@ -327,6 +325,7 @@ const SHOP_SORTIE = "warSortie"
 const SHOP_SPAWN = "warSpawn"
 const SHOP_LANG = "warLang"
 const ARROW_ID = "warFlag"
+const SORTIE_ARROW_ID = "warSortie"
 const DB_FIELDS = { coins: "war_coins", wins: "war_wins", kills: "war_kills", captures: "war_captures", vehicles: "war_vehicles" }
 const DB_CLASS = "war_class"
 const DB_TITLE = "war_title" // いま名乗っている称号
@@ -537,7 +536,6 @@ const flipBase = (base) => ({
 	jetPad: flipSpot(base.jetPad),
 	transportPad: flipSpot(base.transportPad),
 	runway: flipZone(base.runway),
-	tankNpc: flipSpot(base.tankNpc),
 	tankPads: base.tankPads.map(flipSpot),
 	motorPool: flipZone(base.motorPool),
 	safe: base.safe.map(flipZone),
@@ -992,7 +990,7 @@ const createShops = () => {
 	addCategory(SHOP_SUPPLY, "物資", "試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります", 5, supplies)
 	addCategory(SHOP_VOTE, "モード投票", "次の試合のモードを決めます。いちばん票の多いモードで始まります", 4, MODES, "投票")
 	addCategory(SHOP_TITLE, "称号", "名札とランキングに出る称号を選びます", 3, TITLES, "名乗る")
-	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます", 2, SORTIES, "出撃")
+	addCategory(SHOP_SORTIE, "兵器出撃", "試合中に選ぶと、すぐ乗って出撃します。自陣の基地ならどこからでも選べます。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます", 2, SORTIES, "出撃")
 	addCategory(SHOP_SPAWN, "出撃地点", "復活する場所を選びます", 1, SPAWN_CHOICES, "選ぶ")
 	addCategory(SHOP_LANG, "Language / 言語", "Choose your language. 表示する言語を選びます", 0, LANGS, "選ぶ")
 }
@@ -1015,7 +1013,7 @@ const markShopChoice = (id, category, entries, chosen, offText = "選ぶ") => {
 //   respawnSec         復活までの秒数     rally        true なら、占領したチームの復活がしばらく早くなる
 //   outpostSpawn       true なら、自陣寄りの前哨地点から復活する。false なら、いつも自陣の基地から復活する
 //   field              使う戦場。どちらのモードも、下の関数を同じ名前で持つ
-//     uses, start, leave, second, advance, onCapture, onKill, onDeath, respawnSec, winner, spawnPoint, startPoint, target, topText
+//     uses, start, leave, second, advance, onCapture, onKill, onDeath, respawnSec, winner, spawnPoint, frontSpots, startPoint, target, topText
 //     rows 乗り物に乗っている間も出す試合の状況   hudLines ふだんの右側の表示   score 結果の1行
 const { flags } = FIELDS.war
 
@@ -1092,6 +1090,7 @@ const createMode = (info) => {
 		spawnPoint(id) {
 			return outpostSpawn && profileOf(id).spawn !== "base" ? outpostSpawnPoint(teamOf[id]) : null
 		},
+		frontSpots: (team) => (outpostSpawn ? outpostOf(team).spawns[team] : []), // 前線の復活地点
 		startPoint: (id) => baseSpawn(teamOf[id]), // 試合の始まりは、いつも基地から
 		rows: () => [
 			[`${killGoal > 0 ? "キル" : "チケット"}  赤 ${match.tickets.red} 対 青 ${match.tickets.blue}`, "#ffffff"],
@@ -1149,8 +1148,9 @@ const openSpot = ([x, y, z]) => {
 	return [x, y + up, z]
 }
 // チームデスマッチの復活地点。赤は市街地、青は丘から出る。敵が近くにいれば基地に戻す
+const outpostOf = (team) => flags[team === "red" ? 0 : flags.length - 1]
 const outpostSpawnPoint = (team) => {
-	const outpost = flags[team === "red" ? 0 : flags.length - 1]
+	const outpost = outpostOf(team)
 	const danger = teamMembers(enemyOf(team)).some((id) => api.isAlive(id) && flatDistance(api.getPosition(id), outpost.center) < 25)
 	return danger ? null : openSpot(standAt(pick(outpost.spawns[team])))
 }
@@ -1167,10 +1167,11 @@ const createHqMode = (info) => {
 		const guns = stage < points.length ? points[stage].guns : []
 		callVehicle("setWarTurrets", "blue", guns.map(({ type, pos, face }) => ({ type, pos: standAt(pos), dir: face || facingEnemy("blue") })))
 	}
+	const frontSpots = (team) => point()[team === "red" ? "attack" : "defense"]
 	// いま攻めている拠点に合わせた復活地点。基地から出すなら null
 	const spawnPoint = (id) => {
 		const team = teamOf[id]
-		const spots = profileOf(id).spawn === "base" ? [] : point()[team === "red" ? "attack" : "defense"]
+		const spots = profileOf(id).spawn === "base" ? [] : frontSpots(team)
 		return spots.length > 0 ? safestSpot(team, spots) : null
 	}
 	const rows = (id) => [
@@ -1258,6 +1259,7 @@ const createHqMode = (info) => {
 			return timeUp ? "blue" : null
 		},
 		spawnPoint,
+		frontSpots,
 		startPoint: (id) => spawnPoint(id) || baseSpawn(teamOf[id]),
 		target() {
 			const { center, label, pole } = point()
@@ -2113,7 +2115,7 @@ const sortieLimit = (team, group, key, normal) => {
 	return Math.max(0, ...keys.map((other) => mode.sorties[team][other] || 0))
 }
 // 出撃枠の種類ごとに1つ作る。group は jet / transport / tank / car
-const createSortieDesk = ({ group, label, unit, settings, zoneName, inZone }) => {
+const createSortieDesk = ({ group, label, unit, settings }) => {
 	const active = new Map() // 出撃中のプレイヤーID -> チーム
 	const readyAt = new Map() // プレイヤーID -> 次に出撃できる時刻
 	const losses = new Map() // プレイヤーID -> 前の復活待ちのあとに失った数
@@ -2140,7 +2142,7 @@ const createSortieDesk = ({ group, label, unit, settings, zoneName, inZone }) =>
 		second(id, now) {
 			if (readyAt.has(id) && now >= readyAt.get(id)) {
 				readyAt.delete(id)
-				say(id, `${label}が復活しました。自陣の${zoneName}から無料で出撃できます`, "#8fe388")
+				say(id, `${label}が復活しました。自陣のどこからでも無料で出撃できます`, "#8fe388")
 			}
 		},
 		// 出撃できない理由。出撃できるなら ""。key は機種
@@ -2167,7 +2169,7 @@ const createSortieDesk = ({ group, label, unit, settings, zoneName, inZone }) =>
 			if ([...active].filter(([other, side]) => other !== id && side === team).length >= limit) {
 				return `${label}は1チーム同時に${limit}${unit}までです`
 			}
-			return inZone(id, team) ? "" : `${label}は自陣の${zoneName}から出撃できます`
+			return canSortieHere(id, team) ? "" : `ここからは${label}を出せません。自陣の基地に戻って選んでください`
 		},
 		spawned(id) {
 			if (teamOf[id]) {
@@ -2195,29 +2197,21 @@ const createSortieDesk = ({ group, label, unit, settings, zoneName, inZone }) =>
 		},
 	}
 }
-// 基地のその設備の近くにいるか。設備の無い基地なら false
-const inBaseZone = (id, zone, margin) => {
-	const [x, , z] = toLocal(api.getPosition(id))
-	return !!zone && x >= zone.x1 - margin && x <= zone.x2 + margin && z >= zone.z1 - margin && z <= zone.z2 + margin
-}
 // 攻防戦で、そのチームがいま使える前線の車両エリア。無ければ null
 const yardOf = (team) => (mode.yard && mode.yard(team)) || null
-const inYard = (id, team) => !!yardOf(team) && inBaseZone(id, yardOf(team), 4)
-// 車両が現れる場所の候補。前線の車両エリアにいるなら、そこから出す
-const vehiclePads = (id, team) => (inYard(id, team) ? yardOf(team).pads : baseOf(team).tankPads)
-const onRunway = (id, team) => !CFG.jet.runwayOnly || inBaseZone(id, baseOf(team).runway, 8)
+// 出撃できる場所か。自陣の基地ならどこでもよい。前線では、復活する場所か前線のNPCの近くに限る
+const canSortieHere = (id, team) => {
+	const pos = api.getPosition(id)
+	const yard = yardOf(team)
+	return inBase(team, pos) || [...mode.frontSpots(team), ...(yard ? [yard.npc] : [])].some((spot) => flatDistance(standAt(spot), pos) <= CFG.sortieRange)
+}
+// 車両が現れる場所の候補。前線で選んだときは、前線の車両エリアから出す
+const vehiclePads = (id, team) => (yardOf(team) && !inBase(team, api.getPosition(id)) ? yardOf(team).pads : baseOf(team).tankPads)
 const desks = {
-	jet: createSortieDesk({ group: "jet", label: "戦闘機", unit: "機", settings: CFG.jet, zoneName: "滑走路", inZone: onRunway }),
-	transport: createSortieDesk({ group: "transport", label: "輸送機", unit: "機", settings: CFG.transport, zoneName: "滑走路", inZone: onRunway }),
-	tank: createSortieDesk({
-		group: "tank", label: "戦車", unit: "両", settings: CFG.tank, zoneName: "車両エリア",
-		inZone: (id, team) => inYard(id, team) || inBaseZone(id, baseOf(team).motorPool, 4),
-	}),
-	// 車両エリアの無い基地では、滑走路から車を出す
-	car: createSortieDesk({
-		group: "car", label: "車", unit: "台", settings: CFG.car, zoneName: "車両エリア（無い基地では滑走路）",
-		inZone: (id, team) => inYard(id, team) || (baseOf(team).motorPool ? inBaseZone(id, baseOf(team).motorPool, 4) : inBaseZone(id, baseOf(team).runway, 8)),
-	}),
+	jet: createSortieDesk({ group: "jet", label: "戦闘機", unit: "機", settings: CFG.jet }),
+	transport: createSortieDesk({ group: "transport", label: "輸送機", unit: "機", settings: CFG.transport }),
+	tank: createSortieDesk({ group: "tank", label: "戦車", unit: "両", settings: CFG.tank }),
+	car: createSortieDesk({ group: "car", label: "車", unit: "台", settings: CFG.car }),
 }
 
 // --- 車（Bloxd.io にもとからある乗り物） ---
@@ -2362,6 +2356,10 @@ const deskOf = (group) => desks[group] || desks.jet
 const resetSorties = () => Object.values(desks).forEach((desk) => desk.reset())
 const launch = (id, key) => {
 	const { group } = SORTIES[key]
+	// 味方の輸送機が離陸を待っていれば、それに乗る
+	if (group === "transport" && playing() && teamOf[id] && !inVehicle(id) && canSortieHere(id, teamOf[id]) && callVehicle("joinWaitingJet", id, key)) {
+		return
+	}
 	const refusal = inVehicle(id) ? "もう乗り物に乗っています" : deskOf(group).refusal(id, key)
 	if (refusal) {
 		say(id, refusal, "#ffcf6b")
@@ -2417,10 +2415,18 @@ globalThis.onWarJetSpawned = (id, group) => {
 	if (group === "transport" && teamOf[id]) {
 		for (const ally of teamMembers(teamOf[id])) {
 			if (ally !== id) {
-				say(ally, `${api.getEntityName(id)} が輸送機を出しました。滑走路の先で右クリックすると乗れます`, "#8fd3ff")
+				say(ally, `${api.getEntityName(id)} が輸送機を出しました。自陣でショップの「輸送機」を選ぶと、一緒に乗れます`, "#8fd3ff")
 			}
 		}
 	}
+}
+// チャットの命令での出撃。戦場で扱ったら true
+globalThis.launchWarSortie = (id, key) => {
+	const handled = isReady() && playing() && !!teamOf[id]
+	if (handled) {
+		launch(id, key)
+	}
+	return handled
 }
 globalThis.onWarJetLost = (id, destroyed, group) => deskOf(group).lost(id, destroyed)
 globalThis.onWarVehicleDestroyed = (attacker) => {
@@ -2498,10 +2504,22 @@ const hudText = (id, now) => {
 		line("残り時間  " + clock(Math.max(0, Math.ceil((match.endsAt - now) / 1000)))),
 		...mode.hudLines(id, now),
 		...(spectators.has(id) ? [line("観戦中（チケットの回復待ち）", "#ffcf6b")] : []),
+		...(!spectators.has(id) && canSortieHere(id, teamOf[id]) ? [line("Bキー  戦闘機・戦車に乗れます", "#8fe388")] : []),
 		...(jetWait > 0 ? [line(`戦闘機  復活まで${jetWait}秒`, "#ffcf6b")] : []),
 		line(`キル ${profile.roundKills}  占領 ${profile.roundCaptures}`),
 		coins,
 	]
+}
+// 兵器を出せる場所にいる間、いちばん近い「戦闘機・戦車に乗る」NPC の方向を示す
+const sortieGuide = (id) => {
+	const team = teamOf[id]
+	if (inVehicle(id) || spectators.has(id) || !canSortieHere(id, team)) {
+		return null
+	}
+	const from = api.getPosition(id)
+	const spots = npcs.filter((npc) => npc.action === "sortie" && npc.team === team && npc.id !== null).map((npc) => standAt(npc.pos))
+		.filter((pos) => flatDistance(pos, from) < 80).sort((a, b) => flatDistance(a, from) - flatDistance(b, from))
+	return spots.length > 0 ? { pos: [spots[0][0], spots[0][1] + 2.4, spots[0][2]], text: "戦闘機・戦車に乗る", color: "#8fe388" } : null
 }
 const LEADERBOARD = {
 	name: { displayName: "名前", sortPriority: 0 },
@@ -2584,6 +2602,13 @@ const updateScreen = (id, now) => {
 			api.clearDirectionArrow(id, ARROW_ID)
 		}
 	})
+	show(id, "sortieArrow", active && api.isAlive(id) ? sortieGuide(id) : null, (goal) => {
+		if (goal) {
+			api.setDirectionArrow(id, SORTIE_ARROW_ID, goal.pos, goal.text, true, { color: goal.color })
+		} else {
+			api.clearDirectionArrow(id, SORTIE_ARROW_ID)
+		}
+	})
 	// 試合中はその試合の成績、ロビーでは通算の成績を並べる
 	const team = TEAMS[teamOf[id]]
 	const values = {
@@ -2606,11 +2631,12 @@ const LOBBY_BOOTHS = [
 ]
 const baseNpcs = (home, team) => {
 	const base = home.bases[team]
+	const [sx, sy, sz] = base.supplyNpc
 	return [
 		{ team, name: "補給NPC（物資・兵科）", prompt: "ブロックやアイテムを買う・兵科を選ぶ", pos: base.supplyNpc, face: [-TEAMS[team].side, 0, 0], action: "supply" },
-		{ team, name: "航空機 出撃受付", prompt: "乗る機体を選ぶ", pos: base.jetNpc, face: [0, 0, 1], action: "sortie" },
-		{ team, name: "戦車・車 出撃受付", prompt: "乗る車両を選ぶ", pos: base.tankNpc, face: [0, 0, 1], action: "sortie" },
-	].filter((npc) => npc.pos)
+		// 補給NPCと左右対称の位置に立つ
+		{ team, name: "戦闘機・戦車に乗る", prompt: "乗る兵器を選ぶ", pos: [sx, sy - 1, -sz], face: [-TEAMS[team].side, 0, 0], action: "sortie" },
+	]
 }
 const npcs = [
 	...LOBBY_BOOTHS.map((booth) => ({ ...booth, field: FIELDS.war, inLobby: true, pos: [booth.x, CFG.map.lobby.y, 3 - CFG.map.lobby.half], face: [0, 0, 1] })),
@@ -2621,7 +2647,7 @@ const npcs = [
 			flag, name: `${flag.label} 補給NPC`, prompt: "ブロックやアイテムを買う", head: "trader_black", action: "supply", pos: flag.npcPos, face: [-1, 0, -1],
 		})),
 		...["red", "blue"].flatMap((team) => home.flags.filter((flag) => flag.yard).map(({ yard }) => ({
-			team, yard, name: "前線 戦車・車 出撃受付", prompt: "乗る車両を選ぶ", pos: yard.npc, face: [1, 0, 0], action: "sortie",
+			team, yard, name: "戦闘機・戦車に乗る（前線）", prompt: "乗る兵器を選ぶ", pos: yard.npc, face: [1, 0, 0], action: "sortie",
 		}))),
 	].map((npc) => ({ ...npc, field: home }))),
 ].map((npc) => ({ ...npc, id: null, retryAt: 0 }))
@@ -4435,8 +4461,8 @@ const COMMANDS = {
 		say(id, "Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます")
 		say(id, "!lang 日本語と英語の切替。Bキーのショップでも選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
-		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
-		say(id, "飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  G 爆弾  R フレア  V 視点  H 操作ガイドの表示")
+		say(id, "自陣で B キーか「戦闘機・戦車に乗る」NPC から出撃   チャットなら !jet stealth / !jet attacker / !jet transport / !tank / !tank light / !car   降りるときは F キーか !eject")
+		say(id, "飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   飛行機の武器: 左クリック 爆弾  右クリック ミサイル  G 機銃   戦車の武器: 左クリック 主砲  右クリック 機銃  R フレア  V 視点  H 操作ガイドの表示")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
 		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
@@ -4720,21 +4746,20 @@ const TEXTS = {
 
 		// --- 出撃する兵器 ---
 		"ステルス戦闘機": "Stealth Fighter", "対地攻撃機": "Attack Jet", "輸送機": "Transport Plane", "主力戦車": "Main Battle Tank", "軽戦車": "Light Tank", "車": "Car", "戦車": "Tank", "戦闘機": "Fighter Jet",
-		"速い万能機。機銃・ミサイル・TNT爆弾40発。滑走路の近くで選ぶ": "Fast all-rounder with a gun, missiles and 40 TNT bombs. Select it near the runway",
-		"遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾。滑走路の近くで選ぶ": "Slow but tough. Gatling gun, anti-tank missiles and cluster bombs. Select it near the runway",
-		"6人乗り。仲間を運び、空からグライダーで降下させる。滑走路の近くで選ぶ": "Seats 6. Carries teammates and drops them by glider. Select it near the runway",
-		"2人乗り。頑丈で、120mm主砲と重機関銃を持つ。車両エリアの近くで選ぶ": "Seats 2. Tough, with a 120mm cannon and a heavy machine gun. Select it near the vehicle area",
-		"1人乗り。速くて装填も早いが、装甲は薄い。車両エリアの近くで選ぶ": "Seats 1. Fast with quick reloads, but thin armor. Select it near the vehicle area",
-		"速い移動用。武器は無い。壊れてもすぐ復活する。車両エリア（無い基地では滑走路）の近くで選ぶ": "Fast transport with no weapons. Comes back quickly when destroyed. Select it near the vehicle area (or the runway if there is none)",
-		"滑走路": "runway", "車両エリア": "vehicle area", "車両エリア（無い基地では滑走路）": "vehicle area (or runway if there is none)",
-		"{0}が復活しました。自陣の{1}から無料で出撃できます": "{0} is ready again. Deploy for free from your {1}",
+		"速い万能機。機銃・ミサイル・TNT爆弾40発": "Fast all-rounder with a gun, missiles and 40 TNT bombs.",
+		"遅いが頑丈。ガトリング砲・対戦車ミサイル・クラスター爆弾": "Slow but tough. Gatling gun, anti-tank missiles and cluster bombs.",
+		"6人乗り。仲間を運び、空からグライダーで降下させる": "Seats 6. Carries teammates and drops them by glider.",
+		"2人乗り。頑丈で、120mm主砲と重機関銃を持つ": "Seats 2. Tough, with a 120mm cannon and a heavy machine gun.",
+		"1人乗り。速くて装填も早いが、装甲は薄い": "Seats 1. Fast with quick reloads, but thin armor.",
+		"速い移動用。武器は無い。壊れてもすぐ復活する": "Fast transport with no weapons. Comes back quickly when destroyed.",
+		"{0}が復活しました。自陣のどこからでも無料で出撃できます": "{0} is ready again. Deploy for free from anywhere in your base",
 		"{0}は試合中だけ出撃できます": "{0} can only be deployed during a match",
 		"観戦中は出撃できません": "You cannot deploy while spectating",
 		"{0}は、{1}の{2}では使えません。使えるのは、{3}です": "{0} is not available to {2} in {1}. Available: {3}",
 		"{0}は復活待ちです。残り{1#}秒": "{0} is not ready yet. {1}s left",
 		"{0}は復活待ちです。残り{1#}秒。ショップの「兵器出撃」でコインを払えば、すぐ出撃できます": "{0} is not ready yet. {1}s left. Pay coins under Vehicles in the shop to deploy now",
 		"{0}は1チーム同時に{1#}{2}までです": "{0}: only {1} per team at a time",
-		"{0}は自陣の{1}から出撃できます": "{0} deploys from your base's {1}",
+		"ここからは{0}を出せません。自陣の基地に戻って選んでください": "You cannot deploy this here: {0}. Go back to your base first",
 		"{0}を失いました。次はすぐ出撃できます。あと{1#}{2}失うと、{3#}秒の復活待ちになります": "{0} lost. You can deploy the next one right away. Lose {1} more and you must wait {3}s",
 		"{0}を失いました。{1#}秒後に復活します": "{0} lost. Ready again in {1}s",
 		"出撃する場所がふさがっています。前の車両がどくまで待ってください": "The deploy area is blocked. Wait until the vehicle there moves",
@@ -4747,7 +4772,7 @@ const TEXTS = {
 		"兵器のコード（jet_fighter.js）が入っていません": "The vehicle code (jet_fighter.js) is not installed",
 		"コインが足りません。{0}は{1#}コインです（いま {2#}コイン）。あと{3#}秒待てば無料で復活します": "Not enough coins. {0} costs {1} coins (you have {2}). It is free again in {3}s",
 		"{0}を{1#}コインで買いました（残り {2#}コイン）": "Bought {0} for {1} coins ({2} left)",
-		"{0} が輸送機を出しました。滑走路の先で右クリックすると乗れます": "{0} deployed a transport plane. Right-click it past the runway to board",
+		"{0} が輸送機を出しました。自陣でショップの「輸送機」を選ぶと、一緒に乗れます": "{0} deployed a transport plane. Select Transport Plane in the shop at your base to join",
 		"敵の兵器を撃破しました。コイン +{0#}": "Enemy vehicle destroyed. Coins +{0}",
 
 		// --- ショップ ---
@@ -4755,7 +4780,7 @@ const TEXTS = {
 		"試合中に、自陣か占領した拠点の補給NPCのそばで買えます。ブロックと道具は、倒れても手元に残ります": "Buy during a match near the supply NPC at your base or a held point. You keep blocks and tools when you die",
 		"モード投票": "Mode Vote", "次の試合のモードを決めます。いちばん票の多いモードで始まります": "Choose the next mode. The one with the most votes is played",
 		"名札とランキングに出る称号を選びます": "Choose the title shown on your name tag and the leaderboard",
-		"兵器出撃": "Vehicles", "試合中に、自陣の滑走路や車両エリアの近くで選ぶと、乗って出撃します。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます": "Select one near your runway or vehicle area during a match to deploy in it. A lost jet comes back free after a while, or right away for coins",
+		"兵器出撃": "Vehicles", "試合中に選ぶと、すぐ乗って出撃します。自陣の基地ならどこからでも選べます。撃墜された戦闘機は、時間がたつと無料で復活し、コインを払えばすぐ使えます": "Select one during a match to deploy in it right away. Works anywhere in your base. A lost jet comes back free after a while, or right away for coins",
 		"出撃地点": "Spawn Point", "復活する場所を選びます": "Choose where you respawn",
 		"自動": "Auto", "チームデスマッチと攻防戦では、前線の復活地点。拠点占領では、いつも自陣の基地": "The forward spawn in Team Deathmatch and Assault. Always your base in Conquest",
 		"自陣基地": "Home Base", "いつも基地から出撃する。戦闘機や戦車に乗るときに選ぶ": "Always spawn at base. Pick this to use jets or tanks",
@@ -4845,7 +4870,7 @@ const TEXTS = {
 		// --- NPC ---
 		"次のモードに投票する": "Vote for the next mode", "KIT変更（兵科）": "Change Kit (Class)", "兵科を選ぶ": "Choose a class", "称号変更": "Change Title", "称号を選ぶ": "Choose a title",
 		"補給NPC（物資・兵科）": "Supply NPC (Supplies, Class)", "ブロックやアイテムを買う・兵科を選ぶ": "Buy blocks and items, or choose a class",
-		"航空機 出撃受付": "Aircraft Desk", "乗る機体を選ぶ": "Choose an aircraft", "前線 戦車・車 出撃受付": "Forward Vehicle Yard", "戦車・車 出撃受付": "Tank and Car Desk", "乗る車両を選ぶ": "Choose a vehicle",
+		"Bキー  戦闘機・戦車に乗れます": "B key  Jets and tanks", "戦闘機・戦車に乗る": "Jets and Tanks", "戦闘機・戦車に乗る（前線）": "Jets and Tanks (Front)", "乗る兵器を選ぶ": "Choose a vehicle",
 		"{0} 補給NPC": "{0} Supply NPC", "ブロックやアイテムを買う": "Buy blocks and items",
 		"{0}を占領すると、ここで物資を買えます": "Capture {0} to buy supplies here", "敵チームの補給NPCは使えません": "You cannot use the enemy's supply NPC",
 
@@ -4874,8 +4899,8 @@ const TEXTS = {
 		"!chat 全体チャットとチームチャットの切替。チャット欄のボタンでも選べます": "!chat switches between all chat and team chat. You can also use the chat buttons",
 		"Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます": "Use the shop (B key) or the lobby NPCs for classes, mode votes, titles, spawn points and vehicles",
 		"!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点": "!class   !vote mode   !title   !spawn point",
-		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
-		"飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  G 爆弾  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: flies where you look  W full speed  S slow / stop  A/D strafe  Space up  Shift down / land   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  G bombs  R flares  V view  H controls guide",
+		"自陣で B キーか「戦闘機・戦車に乗る」NPC から出撃   チャットなら !jet stealth / !jet attacker / !jet transport / !tank / !tank light / !car   降りるときは F キーか !eject": "At your base, press B or use the Jets and Tanks NPC   In chat: !jet stealth / !jet attacker / !jet transport / !tank / !tank light / !car   Leave with F or !eject",
+		"飛行機: 見ている方向へ自動で飛ぶ  W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸   戦車: W/A/S/D で見ている方向を基準に走る   飛行機の武器: 左クリック 爆弾  右クリック ミサイル  G 機銃   戦車の武器: 左クリック 主砲  右クリック 機銃  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: flies where you look  W full speed  S slow / stop  A/D strafe  Space up  Shift down / land   Tanks: W/A/S/D relative to where you look   Aircraft weapons: left-click bombs  right-click missile  G gun   Tank weapons: left-click cannon  right-click gun  R flares  V view  H controls guide",
 		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
 		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます。壊された砲台は直りません": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave. Destroyed turrets do not come back",
 		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",
@@ -4895,7 +4920,7 @@ const TEXTS = {
 //          !tank 主力戦車   !tank light 軽戦車
 // 飛行機 : 見ている方向へ自動で飛ぶ。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
-// 共通   : 左クリックと右クリックで撃ち分け  G 爆弾  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
+// 共通   : 左クリック 爆弾・主砲  右クリック ミサイル・機銃  G 航空機の機銃  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
@@ -4907,10 +4932,14 @@ const TEXTS = {
 // ============================================================================
 const CFG = {
 	// --- 操作キー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp、Space など）。下降は、しゃがみキー（Shift）で固定 ---
-	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", bomb: "KeyG", view: "KeyV", exit: "KeyF", help: "KeyH" },
+	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", gun: "KeyG", view: "KeyV", exit: "KeyF", help: "KeyH" },
 
 	// --- 飛行の手助け ---
 	autoCruise: true, // 離陸後は、何も押さなくても巡航の速さで飛ぶ。false なら、キーを離したときの速さを保つ
+	levelFlight: true, // 下を見ても高度を保って飛ぶ。飛んだまま地上をねらえる。下降は、しゃがみ（Shift）で行う
+	bombAim: true, // 爆弾が、照準の指す地面へ向かって落ちる。false なら、機体の勢いのまま落ちる
+	bombSteer: 28, // 爆弾の向きを変えられる強さ（ブロック毎秒）。大きいほど、離れた所をねらえる
+	bombSnap: 9, // ねらった所からこの距離までに敵がいれば、そこへ落とす。0 なら合わせない
 	autoAvoid: true, // 地面・山・建物にぶつかる前に、自動で上昇する。しゃがみ（Shift）で下降している間は、地面へ降りられる
 	avoidHeight: 4, // 自動で保つ、地面からの高さ
 	lockAngle: 9, // 照準からこの角度（度）までにいる敵の兵器を、ミサイルがねらう。0 なら追尾しない
@@ -4963,11 +4992,11 @@ const CFG = {
 	bombGravity: 24, // 落ちる速さ（ブロック毎秒毎秒）
 	bombLoad: 40, // 積める数
 	bombRearmSec: 4, // 地面の近くで止まっているとき、空から満タンまで補給するのにかかる秒数
-	bombAirRearmSec: 30, // 飛んでいる間の補給にかかる秒数。落としていない間に進む
+	bombAirRearmSec: 20, // 飛んでいる間の補給にかかる秒数。落としていない間に進む
 	bombCooldownMs: 100, // 長押しでこの間隔ごとに連続投下
 	bombBreakBlocks: false, // true で着弾点のブロックを破壊する（戦場では同上）
 	bombBreakRadius: 3,
-	bombSight: true, // 爆弾を選んでいる間、着弾予想地点に赤い印を出す
+	bombSight: true, // 爆弾が残っている間、落ちる場所に赤い輪を出す
 
 	// --- 爆発と遮へい物 ---
 	coverDamageMult: 0.1, // 爆発との間がブロックで完全にふさがれている人へのダメージの倍率。防空壕や塹壕で身を守れる
@@ -5115,7 +5144,7 @@ const CFG = {
 		{ act: "missile", item: "Siege Core", name: "空対地ミサイル", desc: "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発" },
 		{ act: "flare", item: "Radiant Spark", name: "フレア", desc: "追尾ミサイルをかわし、少しの間ダメージを軽減" },
 		{ act: "leave", item: "Cotton", name: "緊急脱出", desc: "機体から脱出し、グライダーで降りる" },
-		{ act: "bomb", item: "Bouncy Bomb", name: "TNT爆弾", desc: "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる" },
+		{ act: "bomb", item: "Bouncy Bomb", name: "TNT爆弾", desc: "赤い輪の所に落ちる。長押しで次々に投下。どの武器を選んでいても左クリックで落とせる" },
 		{ act: "view", item: "Focus Lens", name: "視点切替", desc: "選ぶだけで視点が切り替わり、元の武器に戻る" },
 	],
 }
@@ -5131,7 +5160,7 @@ const ATTACKER_TOOLS = [
 	{ act: "missile", item: "Siege Core", name: "対戦車ミサイル", desc: "照準に近い敵の兵器を追いかける。戦車に特効" },
 	FLARE_TOOL,
 	EJECT_TOOL,
-	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる" },
+	{ act: "bomb", item: "Bouncy Bomb", name: "クラスター爆弾", desc: "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても左クリックで落とせる" },
 	VIEW_TOOL,
 ]
 const TRANSPORT_TOOLS = [THROTTLE_TOOL, FLARE_TOOL, EJECT_TOOL, VIEW_TOOL]
@@ -5365,7 +5394,7 @@ const turretType = (info, crew) => ({
 	...info,
 	crew: [{ role: "射手", seat: [0, 1.6, 0], leftAct: crew.gun ? "gun" : "cannon", firstSlot: 0, ...crew }],
 })
-const AIR_KEYS = "見ている方向へ自動で飛びます。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸"
+const AIR_KEYS = "見ている方向へ自動で飛びます。下を見ても高度は下がりません。W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸"
 const TANK_KEYS = "W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります"
 const PASSENGER_SEATS = [[0.6, 0.35, 1.7], [-0.6, 0.35, 0.9], [0.6, 0.35, -0.4], [-0.6, 0.35, -1.2], [0.6, 0.35, -2.5]]
 const TYPES = {
@@ -5376,9 +5405,9 @@ const TYPES = {
 		exhausts: [[0.62, 0, -3.8], [-0.62, 0, -3.8]], wingtips: [[2.95, 0.12, -1.25], [-2.95, 0.12, -1.25]], tailAt: [0, 0.1, -4],
 		missile: WEAPONS.missile, missileAt: [1.6, -0.4, 1], bomb: WEAPONS.bomb, bombAt: [0, -0.7, -0.6], flare: AIR_FLARE, exits: [[1.8, 0, 0]],
 		crew: [{
-			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
+			role: "操縦士", seat: SEAT, tools: CFG.tools, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 2, mobileSlot: 5,
 			gun: GUNS.vulcan, muzzles: [[-0.25, -0.1, 4.7], [0.25, -0.1, 4.7]],
-			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる"],
+			guide: [`ステルス戦闘機に搭乗しました。${AIR_KEYS}`, "左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック 追尾ミサイル   G 機銃   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	attacker: {
@@ -5388,9 +5417,9 @@ const TYPES = {
 		exhausts: [[0.92, 0.72, -2.9], [-0.92, 0.72, -2.9]], wingtips: [[4.7, -0.2, -0.4], [-4.7, -0.2, -0.4]], tailAt: [0, 0.6, -3],
 		missile: WEAPONS.antiTank, missileAt: [2.6, -0.5, 0.8], bomb: WEAPONS.cluster, bombAt: [0, -0.9, 0], flare: AIR_FLARE, exits: [[1.8, 0, 2.4]],
 		crew: [{
-			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "gun", firstSlot: 2, mobileSlot: 1,
+			role: "操縦士", seat: [0, 0.42, 1.95], tools: ATTACKER_TOOLS, views: CFG.views, viewSet: "air", leftAct: "bomb", firstSlot: 2, mobileSlot: 5,
 			gun: GUNS.gatling, muzzles: [[0, -0.3, 4.4]],
-			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる"],
+			guide: [`対地攻撃機に搭乗しました。${AIR_KEYS}`, "左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック 追尾ミサイル   G ガトリング砲   R フレア   V 視点   F 降りる"],
 		}],
 	},
 	transport: {
@@ -5512,7 +5541,7 @@ const buttonsFor = ({ ground, fixed, flare, bomb }, index) => {
 			rideButton("left", "arrow-left", "左へ"),
 			rideButton("right", "arrow-right", "右へ"),
 			...(ground ? [] : [rideButton("up", "arrow-up-from-line", "上昇")]),
-			...(bomb ? [rideButton("bomb", "Bouncy Bomb", bomb.label)] : []),
+			...(bomb ? [rideButton("gun", "Ammo", "機銃")] : []),
 			rideButton("flare", ground ? "Coal" : "Radiant Spark", flare.label),
 		] : []),
 		rideButton("view", "Focus Lens", "視点切替"),
@@ -6762,8 +6791,8 @@ const findTarget = (from, dir, maxDist, shooterId, ownJet, radius) => {
 // ============================================================================
 // 9. 武装
 // ============================================================================
-// 画面中央が指している地点。exact なら、壁や地面までの距離も測る
-const aimPoint = (m, range, radius, exact) => {
+// 画面中央の線。start は、その線の上で機体の横にあたる位置
+const aimLine = (m) => {
 	const { jet, pid } = m
 	const info = api.getPlayerFacingInfo(pid)
 	const dir = norm(info.dir, jet.forward)
@@ -6772,7 +6801,12 @@ const aimPoint = (m, range, radius, exact) => {
 	const rel = sub(info.camPos, add(api.getPosition(pid), [0, EYE_HEIGHT, 0], 1))
 	const raised = rel[1] - dot(rel, dir) * dir[1] > (lift * (1 - dir[1] * dir[1])) / 2
 	const cam = raised ? info.camPos : add(info.camPos, [0, lift, 0], 1)
-	const start = add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir)))
+	return { start: add(cam, dir, Math.max(0, dot(sub(jet.center, cam), dir))), dir }
+}
+// 画面中央が指している地点。exact なら、壁や地面までの距離も測る
+const aimPoint = (m, range, radius, exact) => {
+	const { jet, pid } = m
+	const { start, dir } = aimLine(m)
 	const target = findTarget(start, dir, range, pid, jet, radius)
 	const wall = exact ? blockDistance(start, dir, target ? target.dist : range) : -1
 	return add(start, dir, wall >= 0 ? Math.max(wall, 2) : target ? Math.max(target.dist, 6) : range)
@@ -6785,7 +6819,7 @@ const tickGun = (m, now) => {
 	if (left && m.crew.leftAct === "cannon") {
 		fireCannon(m, true, now)
 	}
-	if (m.crew.gun && (now < m.gunUntil || (left && m.crew.leftAct === "gun")) && now >= m.nextShotAt) {
+	if (m.crew.gun && (now < m.gunUntil || m.keys.has("gun") || (left && m.crew.leftAct === "gun")) && now >= m.nextShotAt) {
 		m.nextShotAt = now + m.crew.gun.intervalMs - 5
 		fireGun(m, now)
 	}
@@ -6987,7 +7021,8 @@ const dropBomb = (m, held, now) => {
 		return
 	}
 	jet.bombReadyAt = now + bomb.cooldownMs
-	const shot = launch(m, bomb, pointOn(jet, bombAt), jet.order.slice(), now)
+	const from = pointOn(jet, bombAt)
+	const shot = launch(m, bomb, from, bombVelocity(m, from), now)
 	if (shot) {
 		jet.bombs--
 		jet.rearmAt = now
@@ -7017,10 +7052,52 @@ const rearmBombs = (jet, now) => {
 }
 // dt 秒で進む分。重力の分も含めた正確な放物線なので、照準の計算も同じ式で合う
 const fallMove = (vel, gravity, dt) => [vel[0] * dt, vel[1] * dt - (gravity * dt * dt) / 2, vel[2] * dt]
-const drawBombSight = (jet) => {
+// 爆弾の最初の速さ。照準の指す地面（近くに敵がいれば、その敵）へ届くように決める。空を見ているときは、機体の勢いのまま落とす
+const bombVelocity = (m, from) => {
+	const { jet, pid } = m
+	const vel = jet.order.slice()
+	if (!CFG.bombAim) {
+		return vel
+	}
+	const { start, dir } = aimLine(m)
+	const far = blockDistance(start, dir, 160)
+	if (far < 0) {
+		return vel
+	}
+	const { gravity } = jet.type.bomb
+	vel[1] = Math.min(vel[1], 0)
+	// from から at まで落ちる時間で、横に進むべき速さ。向きを変えられる強さを超える分は届かない
+	const reach = (at) => {
+		const drop = Math.max(from[1] - at[1], 1)
+		const time = (vel[1] + Math.sqrt(vel[1] * vel[1] + 2 * gravity * drop)) / gravity
+		const turn = [(at[0] - from[0]) / time - vel[0], 0, (at[2] - from[2]) / time - vel[2]]
+		const power = len(turn)
+		const out = add(vel, turn, power > CFG.bombSteer ? CFG.bombSteer / power : 1)
+		return { out, spot: [from[0] + out[0] * time, at[1], from[2] + out[2] * time] }
+	}
+	const aimed = reach(add(start, dir, far))
+	let best = null
+	let limit = CFG.bombSnap
+	const consider = (at) => {
+		const gap = Math.hypot(at[0] - aimed.spot[0], at[2] - aimed.spot[2])
+		if (gap < limit && at[1] < from[1] - 2 && Math.abs(at[1] - aimed.spot[1]) < 12) {
+			limit = gap
+			best = at
+		}
+	}
+	getTargets().filter((t) => t.id !== pid && !isAlly(pid, t.id)).forEach((t) => consider(t.feet))
+	for (const other of jets) {
+		if (other !== jet && other.state !== "wreck" && !isAllyJet(pid, other)) {
+			consider(other.center)
+		}
+	}
+	return best ? reach(best).out : aimed.out
+}
+const drawBombSight = (m) => {
+	const { jet } = m
 	const { bomb, bombAt } = jet.type
 	let pos = pointOn(jet, bombAt)
-	const vel = jet.order.slice()
+	const vel = bombVelocity(m, pos)
 	for (let t = 0; t < 6; t += 0.15) {
 		const move = fallMove(vel, bomb.gravity, 0.15)
 		const dir = norm(move, [0, -1, 0])
@@ -7322,8 +7399,8 @@ const pressKey = (m, key, now) => {
 		useFlare(m, now)
 	} else if (key !== "exit") {
 		m.keys.add(key)
-		if (key === "bomb" && jet.type.bomb && !jet.hold) {
-			dropBomb(m, false, now) // 短く押しても1発は落とす
+		if (key === "gun") {
+			m.gunUntil = Math.max(m.gunUntil, now + 200) // 短く押しても1発は出す
 		}
 	} else if (m.index === 0 && !jet.type.ground && isAirborne(jet) && now - m.exitAskedAt > 2500) {
 		// 空中で操縦席を離れると機体を失うので、押し間違いを防ぐ
@@ -7338,6 +7415,10 @@ const pressLeft = (m, now) => {
 	m.leftUntil = now + LEFT_HOLD_MS
 	if (m.crew.leftAct === "cannon") {
 		fireCannon(m, false, now)
+	} else if (m.crew.leftAct === "bomb") {
+		if (!m.jet.hold) {
+			dropBomb(m, false, now) // 短く押しても1発は落とす
+		}
 	} else {
 		m.gunUntil = Math.max(m.gunUntil, now + 200) // 短いクリックでも最低1発は出す
 	}
@@ -7610,7 +7691,11 @@ const tickFlight = (jet, now, dt) => {
 	if (jet.hold) {
 		Object.assign(jet, { cruising: false, liftOffAt: now + 100, takeoffUntil: now + 1100, graceUntil: now + 2000 })
 	}
-	const view = jet.hold ? jet.forward : norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+	let view = jet.hold ? jet.forward : norm(api.getPlayerFacingInfo(pid).dir, jet.forward)
+	if (CFG.levelFlight && view[1] < 0) {
+		// 真下を見ている間は、いまの向きのまま進む
+		view = Math.hypot(view[0], view[2]) > 0.1 ? norm([view[0], 0, view[2]], jet.forward) : norm([jet.forward[0], 0, jet.forward[2]], [0, 0, 1])
+	}
 
 	// 視線方向へ機首を寄せ、曲がる側へ機体を傾ける
 	const oldYaw = jet.yaw
@@ -7657,15 +7742,14 @@ const tickFlight = (jet, now, dt) => {
 		return
 	}
 	tickGun(m, now)
-	const bombing = m.keys.has("bomb") || now < (m.bombUntil || 0)
+	const bombing = (now < m.leftUntil && m.crew.leftAct === "bomb") || now < (m.bombUntil || 0)
 	if (jet.type.bomb && bombing && !jet.hold) {
 		dropBomb(m, true, now)
 	}
 	flightEffects(jet, now)
 	rearmBombs(jet, now)
-	const tool = tickCount % 4 === 0 && CFG.bombSight && jet.type.bomb ? m.crew.tools[api.getSelectedInventorySlotI(pid)] : null
-	if (tool && (tool.act === "bomb" || bombing)) {
-		drawBombSight(jet)
+	if (CFG.bombSight && tickCount % 4 === 0 && jet.type.bomb && jet.bombs > 0 && isAirborne(jet)) {
+		drawBombSight(m)
 	}
 	if (tickCount % 5 === 0) {
 		crewOf(jet).forEach((other) => updateHud(other, now))
@@ -8332,6 +8416,12 @@ const jetTick = (ms) => {
 // ============================================================================
 // 13. 入力とイベント
 // ============================================================================
+// チャットの命令で呼び出す。戦場では、ショップと同じ決まった場所から出し、そのまま乗せる
+const callOut = (pid, typeId, now) => {
+	if (findNearby(pid, TYPES[typeId]) || askWar("launchWarSortie", pid, typeId) !== true) {
+		summon(pid, typeId, now)
+	}
+}
 const COMMANDS = {
 	"!jet": (pid, now, word) => {
 		const typeId = word || "stealth"
@@ -8339,15 +8429,15 @@ const COMMANDS = {
 			say(pid, "!jet stealth ステルス戦闘機   !jet attacker 対地攻撃機   !jet transport 輸送機", "#ffcf6b")
 			return
 		}
-		summon(pid, typeId, now)
+		callOut(pid, typeId, now)
 	},
-	"!transport": (pid, now) => summon(pid, "transport", now),
+	"!transport": (pid, now) => callOut(pid, "transport", now),
 	"!tank": (pid, now, word) => {
 		if (word && word !== "light") {
 			say(pid, "!tank 主力戦車   !tank light 軽戦車", "#ffcf6b")
 			return
 		}
-		summon(pid, word ? "lightTank" : "tank", now)
+		callOut(pid, word ? "lightTank" : "tank", now)
 	},
 	"!eject": (pid, now) => {
 		if (riders.has(pid)) {
@@ -8502,6 +8592,14 @@ globalThis.dismissJet = (id) => {
 	removeOwnParked(id, true)
 }
 
+// 乗客を待っている味方の機体に乗せる。乗れたら true
+globalThis.joinWaitingJet = (id, typeId) => {
+	const jet = [...jets].find((j) => j.type === TYPES[typeId] && j.state === "active" && j.hold && !!j.team && j.team === askWar("getWarTeam", id) && j.crew.includes(null))
+	if (jet) {
+		boardJet(id, jet, api.now())
+	}
+	return riders.has(id)
+}
 // その場所の近くに機体があるか。戦場の修復で、機体をブロックに埋めないために使う
 globalThis.isVehicleNear = (pos, range) => [...jets].some((jet) => !jet.type.fixed && len(sub(jet.center, pos)) <= range)
 // 固定砲台を team の物として並べる。前に置いた砲台は、使っている人をその場に降ろして片付ける
@@ -8728,7 +8826,7 @@ const TEXTS = {
 		// --- 視点とボタン ---
 		"標準": "Standard", "遠め": "Far", "照準器": "Gunsight", "コックピット": "Cockpit",
 		"前へ": "Forward", "後ろへ": "Backward", "減速・停止": "Slow / Stop", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
-		"フレア": "Flares", "スモーク": "Smoke",
+		"機銃": "Gun", "フレア": "Flares", "スモーク": "Smoke",
 		"操作ガイド": "Controls Guide", "H 操作ガイドを消す": "H hides this guide",
 		"見ている方向へ自動で飛びます   ジャンプ 全速と巡航の切り替え": "Flies by itself where you look   Jump switches full speed and cruise",
 		"移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ": "Use the on-screen buttons to move, change view and exit   Pick a weapon slot, then tap to fire",
@@ -8739,13 +8837,13 @@ const TEXTS = {
 		"空対地ミサイル": "Air-to-Ground Missile", "照準に近い敵の戦闘機や戦車を追いかけ、当たると爆発": "Homes in on the enemy vehicle near your crosshair and explodes on impact",
 		"追尾ミサイルをかわし、少しの間ダメージを軽減": "Shakes off homing missiles and reduces damage for a short time",
 		"緊急脱出": "Eject", "機体から脱出し、グライダーで降りる": "Eject from the aircraft and glide down",
-		"TNT爆弾": "TNT Bomb", "進む勢いのまま落ちる。長押しで次々に投下。どの武器を選んでいても G キーで落とせる": "Falls with your momentum. Hold to carpet-bomb. The G key drops it with any weapon selected",
+		"TNT爆弾": "TNT Bomb", "赤い輪の所に落ちる。長押しで次々に投下。どの武器を選んでいても左クリックで落とせる": "Lands on the red ring. Hold to carpet-bomb. Left-click drops it with any weapon selected",
 		"選ぶだけで視点が切り替わり、元の武器に戻る": "Select it to change the view, then you return to your weapon",
 		"選ぶだけで視点が切り替わり、元のスロットに戻る": "Select it to change the view, then you return to your slot",
 		"降車": "Exit Tank", "戦車から降りる": "Leave the tank",
 		"30mmガトリング砲": "30mm Gatling Gun", "右クリック長押しで超高速連射。戦車に大ダメージ": "Hold right-click for very rapid fire. Heavy damage to tanks",
 		"対戦車ミサイル": "Anti-Tank Missile", "照準に近い敵の兵器を追いかける。戦車に特効": "Homes in on the enemy vehicle near your crosshair. Extra damage to tanks",
-		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても G キーで落とせる": "Sets off a series of blasts over a wide area. The G key drops it with any weapon selected",
+		"クラスター爆弾": "Cluster Bomb", "着弾すると、広い範囲で続けて爆発する。どの武器を選んでいても左クリックで落とせる": "Sets off a series of blasts over a wide area. Left-click drops it with any weapon selected",
 		"空挺降下": "Airdrop", "機体から飛び降り、グライダーで滑空する": "Jump out and glide down",
 		"120mm榴弾砲": "120mm Cannon", "主砲。着弾すると爆発する。わずかに落ちながら飛ぶ": "Main gun. Explodes on impact. The shell drops slightly in flight",
 		"同軸機銃": "Coaxial Machine Gun", "スモークランチャー": "Smoke Launcher", "煙を張り、少しの間ダメージを軽減": "Lays smoke and reduces damage for a short time",
@@ -8757,12 +8855,12 @@ const TEXTS = {
 		"脱出用グライダー": "Escape Glider", "降下用グライダー": "Drop Glider", "持っている間、見ている方向へ滑空する。着地すると消える": "Glides where you look while held. Disappears when you land",
 
 		// --- 乗ったときの案内 ---
-		"見ている方向へ自動で飛びます。W 押している間は全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
+		"見ている方向へ自動で飛びます。下を見ても高度は下がりません。W 全速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降・着陸": "Flies by itself where you look and keeps its height when you look down. Hold W full speed  S slow / stop  A/D strafe  Space up  Shift down / land",
 		"W/A/S/D で、見ている方向を基準に走ります。A と D でその方向へ曲がり、S で下がります": "W/A/S/D drive relative to where you look. A and D turn that way, S backs up",
 		"ステルス戦闘機に搭乗しました。{0}": "You are flying the Stealth Fighter. {0}",
-		"左クリック 機銃   右クリック 追尾ミサイル   G 爆弾（長押しで連続）   R フレア   V 視点   F 降りる": "Left-click gun   Right-click homing missile   G bombs (hold)   R flares   V view   F exit",
+		"左クリック 爆弾（長押しで連続。赤い輪の所に落ちる）   右クリック 追尾ミサイル   G 機銃   R フレア   V 視点   F 降りる": "Left-click bombs (hold; they land on the red ring)   Right-click homing missile   G gun   R flares   V view   F exit",
 		"対地攻撃機に搭乗しました。{0}": "You are flying the Attack Jet. {0}",
-		"左クリック ガトリング砲   右クリック 追尾ミサイル   G クラスター爆弾   R フレア   V 視点   F 降りる": "Left-click gatling gun   Right-click homing missile   G cluster bombs   R flares   V view   F exit",
+		"左クリック クラスター爆弾（赤い輪の所に落ちる）   右クリック 追尾ミサイル   G ガトリング砲   R フレア   V 視点   F 降りる": "Left-click cluster bombs (they land on the red ring)   Right-click homing missile   G gatling gun   R flares   V view   F exit",
 		"輸送機の操縦席に乗りました。仲間が乗るのを待ち、W かジャンプキーで離陸します。{0}": "You are piloting the Transport Plane. Wait for teammates to board, then take off with W or jump. {0}",
 		"R フレア   V 視点   F 降りる。着地して止まると、また仲間を乗せられます": "R flares   V view   F exit. Land and stop to pick up teammates again",
 		"輸送機に乗りました。F キーで、いつでも飛び降りてグライダーで滑空できます。V で視点切替": "You boarded the Transport Plane. Press F at any time to jump out and glide. V changes the view",

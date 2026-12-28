@@ -9,7 +9,7 @@
 // 兵器   : jet_fighter.js を、このファイルの「下」にまるごと貼り付けると、戦闘機・攻撃機・輸送機・戦車が使える。
 // 選択   : ロビーのNPCか、Bキーのショップで、兵科・モード投票・称号などを選ぶ
 // 工作   : 試合中は、ブロックを置いたり掘ったりして、壁・塹壕・防空壕を作れる。物資は補給NPCからコインで買う。
-//          爆発や採掘で壊れた戦場は自動で直り、試合が終わると全部元どおりになる
+//          壊れた所も置いたブロックも試合中はそのまま残り、試合が終わると全部元どおりになる
 // 命令   : !class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点   !chat 全体・チームチャットの切替   !warhelp 一覧
 // 言語   : !lang で日本語と英語を切り替える。Bキーのショップでも選べ、選んだ言語は人ごとに保存される
 // 管理者 : !buildwar here 足元に戦場を建築（!buildwar なら前と同じ場所に）   !buildhq 要塞を建築
@@ -97,14 +97,14 @@ const CFG = {
 	blocks: {
 		playersCanBuild: true, // 試合中に、プレイヤーがブロックを置いたり壊したりできるか
 		blastBreaks: true, // 爆弾・砲弾・手りゅう弾などの爆発で、戦場のブロックが壊れるか
-		maxChanged: 12000, // 元の戦場から変わったブロックの上限
+		maxChanged: 20000, // 変わったブロックを1つずつ覚えておく数。超えた分は、試合のあとで、その区画ごと設計図から建て直す
 		tankCrushes: ["Sandstone", "Crate", "Log", "Leaves", "Planks", "Glass", "Ladder"], // 戦車が踏みつぶせるブロック。名前にこの言葉を含む物
 	},
 
-	// --- 戦場の自動修復（試合が終わると、置いたブロックも含めて全部元に戻る） ---
+	// --- 戦場の修復。試合中は直さず、試合が終わると、置いたブロックも含めて全部元に戻す ---
 	repair: {
-		blastSec: 45, // 爆発で壊れた所が直り始めるまでの秒数。0 なら試合の終わりまで直さない
-		dugSec: 240, // プレイヤーが掘った所（塹壕など）が埋まり始めるまでの秒数。近くに人がいる間は埋まらない
+		blastSec: 0, // 爆発で壊れた所を、試合中に直し始めるまでの秒数。0 なら試合の終わりまで直さない
+		dugSec: 0, // プレイヤーが掘った所（塹壕など）を、試合中に埋め始めるまでの秒数。0 なら試合の終わりまで埋めない
 		dugKeepRange: 7, // 掘った所を埋めずに待つ、人との距離
 		blocksPerTick: 20, // 試合中に1tickで直す数
 		finalBlocksPerTick: 400, // 試合のあとに1tickで直す数
@@ -1893,7 +1893,6 @@ const isProtected = (x, y, z) => {
 	const near = (pos, above) => Math.abs(lx - pos[0]) <= 1 && Math.abs(lz - pos[2]) <= 1 && ly >= pos[1] - 1 && ly <= pos[1] + above
 	return inFlag || npcs.some((npc) => npc.field === field && near(npc.pos, 3)) || field.guns.some((pos) => near(pos, 2))
 }
-const isFull = (x, y, z) => changedBlocks.size >= CFG.blocks.maxChanged && !changedBlocks.has(cellKey(x, y, z))
 
 // プレイヤーがブロックを変えられない理由。変えられるなら ""
 const changeRefusal = (id, x, y, z) => {
@@ -1915,7 +1914,7 @@ const changeRefusal = (id, x, y, z) => {
 	if (isProtected(x, y, z)) {
 		return "ここは復活地点・旗・NPC などを守るため、変えられません"
 	}
-	return isFull(x, y, z) ? "戦場で変わったブロックが上限に達しました。自動修復が進むまで待ってください" : ""
+	return ""
 }
 const explainRefusal = (id, reason, now) => {
 	const profile = profileOf(id)
@@ -1937,7 +1936,7 @@ const canBlastBreak = (x, y, z, name) => {
 	if (!inStage(x, y, z)) {
 		return !inAnyField(x, y, z)
 	}
-	return playing() && CFG.blocks.blastBreaks && !isProtected(x, y, z) && !isFull(x, y, z) && Math.random() < 1 - blastResist(name) * 0.25
+	return playing() && CFG.blocks.blastBreaks && !isProtected(x, y, z) && Math.random() < 1 - blastResist(name) * 0.25
 }
 const breakBlock = (x, y, z, name) => {
 	noteChange(x, y, z, name, "Air", "blast")
@@ -1955,7 +1954,7 @@ const blastBlocks = ([cx, cy, cz], radius) => {
 				}
 				const [x, y, z] = [cx + dx, cy + dy, cz + dz]
 				const name = api.getBlock(x, y, z)
-				if (name === "Air" || name === "Unloaded" || distance > radius - blastResist(name) + 0.3 || !inStage(x, y, z) || isProtected(x, y, z) || isFull(x, y, z)) {
+				if (name === "Air" || name === "Unloaded" || distance > radius - blastResist(name) + 0.3 || !inStage(x, y, z) || isProtected(x, y, z)) {
 					continue
 				}
 				breakBlock(x, y, z, name)
@@ -1974,7 +1973,7 @@ globalThis.blastWarBlocks = (center, radius) => {
 globalThis.crushWarBlock = (x, y, z) => safe(() => {
 	const canCrush = (name) => CFG.blocks.tankCrushes.some((word) => name.includes(word))
 	const name = api.getBlock(x, y, z)
-	if (!playing() || !canCrush(name) || !inStage(x, y, z) || isProtected(x, y, z) || isFull(x, y, z)) {
+	if (!playing() || !canCrush(name) || !inStage(x, y, z) || isProtected(x, y, z)) {
 		return false
 	}
 	breakBlock(x, y, z, name)
@@ -1994,11 +1993,12 @@ globalThis.crushWarBlock = (x, y, z) => safe(() => {
 	return true
 }, false)
 
-// --- 戦場の自動修復 ---
+// --- 戦場の修復 ---
 const TILE = 8 // 壊れた場所を保存するときの、1区画の幅
 const repairQueue = [] // これから直すブロック
 let wallGroups = [] // 見えない壁が無い古い戦場に、あとから足す壁
-let restoreGroups = [] // World Code の保存し直しで控えを失った区画の、設計図からの建て直し
+let restoreGroups = [] // 1つずつの控えが無い区画の、設計図からの建て直し
+const crowdedTiles = new Set() // 控えの数が上限を超えた区画。試合のあとに設計図から建て直す
 
 const tileOf = (lx, lz) => Math.floor((lx + field.map.halfX + 1) / TILE) * 100 + Math.floor((lz + field.map.halfZ + 1) / TILE)
 const noteChange = (x, y, z, from, to, kind) => {
@@ -2009,9 +2009,14 @@ const noteChange = (x, y, z, from, to, kind) => {
 		changedBlocks.delete(key)
 		return
 	}
-	changedBlocks.set(key, { x, y, z, original, kind, at: api.now() })
 	const [lx, , lz] = localCell(x, y, z)
-	field.damagedTiles.add(tileOf(lx, lz))
+	const tile = tileOf(lx, lz)
+	field.damagedTiles.add(tile)
+	if (!cell && changedBlocks.size >= CFG.blocks.maxChanged) {
+		crowdedTiles.add(tile)
+		return
+	}
+	changedBlocks.set(key, { x, y, z, original, kind, at: api.now() })
 }
 // 試合の区切りで、置かれたブロックも含めて全部を元に戻し始める
 const repairStage = () => {
@@ -2019,6 +2024,10 @@ const repairStage = () => {
 		cell.kind = "final"
 	}
 	repairQueue.length = 0
+	if (crowdedTiles.size > 0) {
+		rebuildTiles(field, [...crowdedTiles])
+		crowdedTiles.clear()
+	}
 }
 const isRepairDue = ({ kind, at }, now) => {
 	const wait = { blast: CFG.repair.blastSec, dug: CFG.repair.dugSec }[kind] || 0
@@ -2035,7 +2044,7 @@ const planRepairs = (now) => {
 		repairQueue.sort((a, b) => b.y - a.y) // 後ろから取り出す
 	}
 	for (const target of Object.values(FIELDS)) {
-		if (changedBlocks.size === 0 && restoreGroups.length === 0) {
+		if (changedBlocks.size === 0 && restoreGroups.length === 0 && crowdedTiles.size === 0) {
 			target.damagedTiles.clear()
 		}
 		const text = [...target.damagedTiles].join(",")
@@ -2053,6 +2062,14 @@ const isOccupied = ({ x, y, z, kind }, positions) => {
 	return positions.some((pos) => flatDistance(pos, center) < range && Math.abs(pos[1] + 0.9 - center[1]) < range + 1) ||
 		(kind !== "final" && (isCarNear(center, 3) || !!callVehicle("isVehicleNear", center, 5)))
 }
+// みんながロビーへ移ると、戦場の遠い所は読み込まれていないので直せない。ブロックを調べて読み込みを頼み、次の秒に直す
+const askToLoad = (asked, x, y, z) => {
+	const chunk = [x, y, z].map((v) => Math.floor(v / CHUNK)).join(",")
+	if (!asked.has(chunk) && asked.size < 8) {
+		asked.add(chunk)
+		api.getBlock(x, y, z)
+	}
+}
 const tickRepairs = () => {
 	restoreTiles()
 	if (repairQueue.length === 0) {
@@ -2061,12 +2078,17 @@ const tickRepairs = () => {
 	const now = api.now()
 	const positions = api.getPlayerIds().map((id) => api.getPosition(id))
 	const limit = playing() ? CFG.repair.blocksPerTick : CFG.repair.finalBlocksPerTick
-	for (let n = 0; n < limit && repairQueue.length > 0; n++) {
+	const asked = new Set()
+	for (let n = 0; n < limit && repairQueue.length > 0 && !api.isNearInterrupt(); n++) {
 		const cell = repairQueue.pop()
 		const { x, y, z, original } = cell
 		const key = cellKey(x, y, z)
 		// 並べたあとで、また掘られたり置かれたりした所は飛ばす
-		if (changedBlocks.get(key) !== cell || !isRepairDue(cell, now) || !api.isBlockInLoadedChunk(x, y, z)) {
+		if (changedBlocks.get(key) !== cell || !isRepairDue(cell, now)) {
+			continue
+		}
+		if (!api.isBlockInLoadedChunk(x, y, z)) {
+			askToLoad(asked, x, y, z)
 			continue
 		}
 		if (isOccupied(cell, positions)) {
@@ -2093,6 +2115,10 @@ const restoreTiles = () => {
 const restoreGroup = (groups) => {
 	const i = groups.findIndex((jobs) => jobs.every(({ from }) => api.isBlockInLoadedChunk(from[0], from[1], from[2])))
 	if (i < 0) {
+		if (groups === restoreGroups && groups.length > 0) {
+			const asked = new Set()
+			groups[0].forEach(({ from }) => askToLoad(asked, from[0], from[1], from[2]))
+		}
 		return false
 	}
 	const jobs = groups[i]
@@ -2151,6 +2177,10 @@ const loadDamage = (target) => {
 	}
 	target.savedDamage = text
 	tiles.forEach((tile) => target.damagedTiles.add(tile))
+	rebuildTiles(target, tiles)
+}
+// 区画を、設計図どおりに建て直す予定に入れる
+const rebuildTiles = (target, tiles) => {
 	const { halfX, halfZ, lobby } = target.map
 	const parts = []
 	for (const [x1, y1, z1, x2, y2, z2, block] of target.createPlan()) {
@@ -4919,7 +4949,6 @@ const TEXTS = {
 		"ブロックを変えられるのは試合中だけです": "You can only change blocks during a match",
 		"乗り物から降りてから作業してください": "Leave your vehicle first",
 		"ここは復活地点・旗・NPC などを守るため、変えられません": "This area is protected (spawns, flags and NPCs)",
-		"戦場で変わったブロックが上限に達しました。自動修復が進むまで待ってください": "Too many blocks have changed. Wait for the automatic repair",
 		"ここのブロックは変えられません": "You cannot change blocks here",
 		"出撃する": "Deploy",
 		"MODERN WARFARE へようこそ。3人のNPC か Bキーのショップで、モード投票・兵科・称号を選べます": "Welcome to MODERN WARFARE. Use the 3 NPCs or the shop (B key) to vote for a mode and pick your class and title",

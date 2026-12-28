@@ -253,13 +253,13 @@ const CLASSES = {
 		items: [["TAR-21|RequiresAmmo"], ["Medkit", 1, "heal"], ["Steak", 6], ["Baked Potato", 6], ["Iron Spade"], ["Ammo", 64]],
 	},
 	gunner: {
-		name: "機関銃兵", icon: "GPMG", armor: IRON_ARMOR,
-		desc: "GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする",
+		name: "機関銃兵", icon: "GPMG", armor: IRON_ARMOR, effect: { name: "Slowness", level: 1 },
+		desc: "GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする。重いので足が遅い",
 		items: [["GPMG|RequiresAmmo"], ["Steak", 3], ["Iron Spade"], ["Ammo", 160]],
 	},
 	breacher: {
-		name: "突入兵", icon: "Striker-12", armor: IRON_ARMOR,
-		desc: "Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。拠点の中や塹壕での近距離戦が得意",
+		name: "突入兵", icon: "Striker-12", armor: IRON_ARMOR, effect: { name: "Speed", level: 1 },
+		desc: "Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。いつも足が速く、近距離戦が得意",
 		items: [["Striker-12|RequiresAmmo"], ["Frag Grenade", 3], ["Smoke Grenade", 2], ["Steak", 4], ["Iron Spade"], ["Ammo", 64]],
 	},
 	scout: {
@@ -630,6 +630,7 @@ const loadProfile = (id) => {
 		roundKills: 0,
 		roundCaptures: 0,
 		armed: null, // いま装備している兵科
+		kitEffect: null, // 兵科の効果として付けている効果の名前
 		shieldUntil: 0,
 		keepNames: new Set(), // 倒れても手元に残す物の名前。買った物資と、掘って手に入れたブロック
 		stash: {}, // 装備を配り直すまで預かっている数
@@ -779,6 +780,17 @@ const stashSupplies = (id) => {
 		stash[name] = (stash[name] || 0) + amount
 	}
 }
+// 兵科がいつも受けている効果（足の速さなど）を付け直す。effect を省くと、付けていた効果を外すだけにする
+const setKitEffect = (id, effect) => {
+	const profile = profileOf(id)
+	if (profile.kitEffect) {
+		safe(() => api.removeEffect(id, profile.kitEffect))
+	}
+	profile.kitEffect = effect ? effect.name : null
+	if (effect) {
+		safe(() => api.applyEffect(id, effect.name, null, { inbuiltLevel: effect.level }))
+	}
+}
 const equip = (id) => {
 	const profile = profileOf(id)
 	const kit = CLASSES[profile.classId]
@@ -803,12 +815,14 @@ const equip = (id) => {
 	profile.stash = {}
 	api.setSelectedInventorySlotI(id, 0)
 	profile.armed = profile.classId
+	setKitEffect(id, kit.effect)
 }
 const disarm = (id) => {
 	const profile = profileOf(id)
 	if (profile.armed) {
 		stashSupplies(id)
 		profile.armed = null
+		setKitEffect(id)
 		api.clearInventory(id)
 	}
 }
@@ -4705,8 +4719,8 @@ const TEXTS = {
 
 		// --- 兵科 ---
 		"兵科": "Class", "突撃兵": "Assault", "工兵": "Engineer", "狙撃兵": "Sniper", "衛生兵": "Medic", "機関銃兵": "Machine Gunner", "突入兵": "Breacher", "偵察兵": "Scout", "対戦車兵": "Anti-Tank",
-		"GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする": "GPMG, 160 ammo, 3 food, spade, iron armor. Pins enemies down with heavy fire",
-		"Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。拠点の中や塹壕での近距離戦が得意": "Striker-12, 3 grenades, 2 smoke grenades, 4 food, spade, iron armor. Strong up close inside points and trenches",
+		"GPMG、弾薬160、食料3、スコップ、鉄防具。弾幕を張って敵を足止めする。重いので足が遅い": "GPMG, 160 ammo, 3 food, spade, iron armor. Pins enemies down with heavy fire, but moves slowly",
+		"Striker-12、手りゅう弾3、発煙弾2、食料4、スコップ、鉄防具。いつも足が速く、近距離戦が得意": "Striker-12, 3 grenades, 2 smoke grenades, 4 food, spade, iron armor. Always fast and strong up close",
 		"Mini Izu、移動速度ポーション2、発煙弾3、食料4、スコップ、軽装防具。すばやく回り込んで拠点を取る": "Mini Izu, 2 speed potions, 3 smoke grenades, 4 food, spade, light armor. Flanks fast to capture points",
 		"Block-19、RPG 8発、食料3、スコップ、鉄防具。戦車と航空機をねらう。歩兵との撃ち合いは苦手": "Block-19, 8 RPGs, 3 food, spade, iron armor. Hunts tanks and aircraft but weak against infantry",
 		"AK-47、手りゅう弾2、食料4、スコップ、鉄防具。前線と拠点占領の主力": "AK-47, 2 grenades, 4 food, spade, iron armor. The main force for the front line and capturing points",

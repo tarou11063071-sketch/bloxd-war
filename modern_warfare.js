@@ -4239,7 +4239,7 @@ const COMMANDS = {
 		say(id, "!lang 日本語と英語の切替。Bキーのショップでも選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
-		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点")
+		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
 		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
@@ -4678,7 +4678,7 @@ const TEXTS = {
 		"Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます": "Use the shop (B key) or the lobby NPCs for classes, mode votes, titles, spawn points and vehicles",
 		"!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点": "!class   !vote mode   !title   !spawn point",
 		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
-		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view",
+		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view  H controls guide",
 		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
 		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave",
 		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",

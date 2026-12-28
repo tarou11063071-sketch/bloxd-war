@@ -4239,7 +4239,7 @@ const COMMANDS = {
 		say(id, "!lang 日本語と英語の切替。Bキーのショップでも選べます")
 		say(id, "!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点")
 		say(id, "滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject")
-		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点")
+		say(id, "飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示")
 		say(id, "旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます")
 		say(id, "攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます")
 		say(id, "試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます")
@@ -4678,7 +4678,7 @@ const TEXTS = {
 		"Bキーのショップ、またはロビーのNPCで、兵科・モード投票・称号・出撃地点・兵器を選べます": "Use the shop (B key) or the lobby NPCs for classes, mode votes, titles, spawn points and vehicles",
 		"!class 兵科   !vote モード投票   !title 称号   !spawn 出撃地点": "!class   !vote mode   !title   !spawn point",
 		"滑走路で !jet stealth / !jet attacker / !jet transport   車両エリアで !tank / !tank light / !car   降りるときは F キーか !eject": "At the runway: !jet stealth / !jet attacker / !jet transport   At the vehicle area: !tank / !tank light / !car   Leave with F or !eject",
-		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view",
+		"飛行機: W 加速  S 減速  A/D 横移動  スペース 上昇  Shift 下降   戦車: W/A/S/D で見ている方向を基準に走る   左右のクリックで武器を撃ち分け  R フレア  V 視点  H 操作ガイドの表示": "Aircraft: W faster  S slower  A/D strafe  Space up  Shift down   Tanks: W/A/S/D relative to where you look   Left and right click fire different weapons  R flares  V view  H controls guide",
 		"旗のそばに立つと拠点を占領できます。戦車に乗ったままでも占領できます": "Stand near a flag to capture the point. This also works from a tank",
 		"攻防戦では、守り側だけが固定砲台（対空砲・対戦車砲・重機関銃）を使えます。右クリックで乗り、クリックで撃ち、F キーで離れます": "In HQ Assault only defenders can use turrets (anti-air, anti-tank, machine gun). Right-click to man one, click to fire, F to leave",
 		"試合中はブロックを置いたり掘ったりできます。自陣か占領した拠点の補給NPCで、コインと交換に物資を買えます": "You can place and dig blocks during a match. Buy supplies with coins from the supply NPC at your base or a held point",
@@ -4698,7 +4698,7 @@ const TEXTS = {
 //          !tank 主力戦車   !tank light 軽戦車
 // 飛行機 : W 加速  S 減速・停止  A/D 横移動  スペース 上昇  Shift 下降。機首は見ている方向へ向く
 // 戦車   : W/A/S/D で、見ている方向を基準に走る
-// 共通   : 左クリックと右クリックで撃ち分け  R フレア・スモーク  V 視点  F 降りる
+// 共通   : 左クリックと右クリックで撃ち分け  R フレア・スモーク  V 視点  F 降りる  H 操作ガイドの表示を切り替え
 // 降りる : F キーか !eject。空中なら、脱出してグライダーで降りる
 // 砲台   : 対空砲・対戦車砲・重機関銃は、攻防戦の守り側の陣地に自動で置かれる。右クリックで使う
 // 連携   : MODERN WARFARE（modern_warfare.js）の下に貼ると、味方撃ち無効・出撃枠・
@@ -4710,7 +4710,7 @@ const TEXTS = {
 // ============================================================================
 const CFG = {
 	// --- 操作キー。名前は Bloxd の keycode（KeyA から KeyZ、ArrowUp、Space など）。下降は、しゃがみキー（Shift）で固定 ---
-	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", view: "KeyV", exit: "KeyF" },
+	keys: { forward: "KeyW", back: "KeyS", left: "KeyA", right: "KeyD", up: "Space", flare: "KeyR", view: "KeyV", exit: "KeyF", help: "KeyH" },
 
 	// --- 飛行（速度の単位はブロック毎秒） ---
 	hoverSpeed: 4,
@@ -5262,6 +5262,7 @@ const OPTION_KEYS = [
 	"airJumpCount",
 	"jumpAmount",
 	"RightInfoText",
+	"middleTextLower",
 	"customButtons",
 ]
 // 有効だと操縦を邪魔するので、操縦中だけ切るオプション。ジャンプ2回でゲーム側の飛行に切り替わるのと、
@@ -5284,6 +5285,7 @@ const buttonsFor = ({ ground, fixed, flare }, index) => {
 		] : []),
 		rideButton("view", "Focus Lens", "視点切替"),
 		rideButton("exit", "Cotton", fixed ? "離れる" : "降りる"),
+		rideButton("help", "fa-solid fa-circle-question", "操作ガイド"),
 	]
 }
 
@@ -5300,6 +5302,7 @@ const gliders = new Map() // プレイヤーID -> { startedAt, until, opts, slot
 const altInput = new Map() // プレイヤーID -> { at, slot }
 const lastSummonAt = new Map()
 const lastView = new Map() // プレイヤーID -> 最後に選んだ視点 { air, tank }。次に乗ったときも使う
+const hiddenHelp = new Set() // 操作ガイドを消している人。次に乗ったときも消したままにする
 const joinChecks = [] // 参加直後に操縦アイテムの残りを片付ける予約
 const liveEntities = new Set() // このコードが作って、まだ消していないエンティティ
 let entitiesDirty = false
@@ -6006,7 +6009,7 @@ const boardJet = (pid, jet, now) => {
 	const firstSlot = mobile && crew.mobileSlot !== undefined ? crew.mobileSlot : crew.firstSlot
 	const m = {
 		pid, jet, index, crew, backup, mobile,
-		view: 0, viewAt: 0, weaponSlot: firstSlot, hudText: "",
+		view: 0, viewAt: 0, weaponSlot: firstSlot, hudText: "", helpText: null, mobile,
 		gunUntil: 0, nextShotAt: 0, barrel: 1,
 		leftUntil: 0, // 左クリックを押している間は、いまより後の時刻
 		exitAskedAt: 0, // 空中で F キーを押した時刻。続けてもう一度押すと脱出する
@@ -6081,6 +6084,7 @@ globalThis.refreshRideTexts = (pid) => {
 	const m = riders.get(pid)
 	if (m) {
 		m.hudText = ""
+		m.helpText = null
 		api.setClientOption(pid, "customButtons", localize(pid, buttonsFor(m.jet.type, m.index)))
 		giveTools(pid, m.crew)
 	}
@@ -7008,6 +7012,11 @@ const pressKey = (m, key, now) => {
 	const { jet, pid } = m
 	if (key === "view") {
 		switchView(m, now)
+	} else if (key === "help") {
+		if (!hiddenHelp.delete(pid)) {
+			hiddenHelp.add(pid)
+		}
+		showHelp(m)
 	} else if (key === "flare") {
 		useFlare(m, now)
 	} else if (key !== "exit") {
@@ -7821,7 +7830,27 @@ const turretRows = (m, now) => {
 		["離れる  Fキー", "#c8d2dc"],
 	]
 }
+// 操作ガイド。チャットの案内はすぐ流れて消えるので、乗っている間は画面の中央下に出し続ける
+const helpLines = ({ pid, jet, index, crew, mobile }) => {
+	if (hiddenHelp.has(pid)) {
+		return []
+	}
+	if (mobile) {
+		return ["移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ"]
+	}
+	const drives = index === 0 && !jet.type.fixed
+	return [...(drives ? [jet.type.ground ? TANK_KEYS : AIR_KEYS] : []), crew.guide[crew.guide.length - 1], "H 操作ガイドを消す"]
+}
+const showHelp = (m) => {
+	const lines = localize(m.pid, helpLines(m))
+	const text = lines.join("\n")
+	if (text !== m.helpText) {
+		m.helpText = text
+		api.setClientOption(m.pid, "middleTextLower", text && [{ str: text, style: { color: "#ffe9b0", fontSize: "15px" } }])
+	}
+}
 const updateHud = (m, now) => {
+	showHelp(m)
 	const { jet, pid } = m
 	const { type } = jet
 	const hp = Math.max(0, Math.ceil(jet.hp))
@@ -8031,6 +8060,7 @@ const onLeave = (pid) => {
 	altInput.delete(pid)
 	lastSummonAt.delete(pid)
 	lastView.delete(pid)
+	hiddenHelp.delete(pid)
 	if (entitiesDirty) {
 		saveEntityList(now)
 	}
@@ -8326,6 +8356,8 @@ const TEXTS = {
 		"標準": "Standard", "遠め": "Far", "照準器": "Gunsight", "コックピット": "Cockpit",
 		"前へ": "Forward", "後ろへ": "Backward", "加速": "Faster", "減速": "Slower", "左へ": "Left", "右へ": "Right", "上昇": "Up", "視点切替": "Change View", "離れる": "Leave", "降りる": "Exit",
 		"フレア": "Flares", "スモーク": "Smoke",
+		"操作ガイド": "Controls Guide", "H 操作ガイドを消す": "H hides this guide",
+		"移動・視点・降りる は画面のボタン   武器はスロットを選んでタップ": "Use the on-screen buttons to move, change view and exit   Pick a weapon slot, then tap to fire",
 
 		// --- 操縦アイテム ---
 		"スロットル切替": "Throttle", "右クリックするたびに、低速・巡航・全速を切り替える。W と S でも調整できる": "Right-click to cycle slow, cruise and full speed. W and S also adjust it",

@@ -8,6 +8,7 @@
 //   !play short      縦画面 9:16 ショート用の15秒を再生
 //   !stop            途中で止めて、すべて元に戻す
 //   !resetset        壊れたセットを直す
+//   !camera          カメラの動かし方を切り替える（カメラが動かないときに使う）
 //
 // 座標はすべて「セットの原点から見た位置」[x, y, z]。地面に立つ高さが y = 1、敵の要塞は +z の方向
 // ============================================================================
@@ -16,7 +17,6 @@ const CFG = {
 	directors: [], // 撮影できる人の名前。ワールドの持ち主は書かなくても使える
 	anyoneCanDirect: false, // true にすると、だれでも撮影できる
 
-	countdownSec: 3,
 	repairAfterSec: 3, // 終わってから、セットの修復とカメラマンの復元までの秒数
 
 	camera: {
@@ -205,6 +205,7 @@ const curve = (keys, t, get) => {
 // ============================================================================
 const DB_MESHES = "warCineMeshes" // 出ているメッシュ。保存し直しで変数が消えても、次の起動で消せる
 const DB_SET = "warCineSet" // セットの原点と、壊れたままかどうか
+const DB_CAMERA = "warCineCamera" // !camera で選んだカメラの方式
 const DB_PLAYER = "warCineRestore" // カメラマンを元に戻すための控え
 
 let show = null // 再生中の情報
@@ -430,8 +431,7 @@ const tickFires = (t) => {
 // ============================================================================
 const BOX_A = { x: [-78, -23], z: [-36, 54], top: 24 } // 戦場と要塞
 const BOX_B = { x: [18, 74], z: [-38, 50], top: 26 } // 町
-const VIEW_A = [-34, 24, 4] // 撮影中にカメラマンの体を浮かせておく場所
-const VIEW_B = [45, 32, 2]
+const VIEW_A = [-34, 24, 4] // 地形が届くまで、カメラマンの体を浮かせておく場所
 
 // 砲弾の穴 [x, z, 半径, 深さ]
 const CRATERS = [
@@ -1040,7 +1040,7 @@ const waitForChunk = (r) => {
 // ============================================================================
 const SAVED_OPTIONS = [
 	"invincible", "gravityMultiplier", "speedMultiplier", "minChunkAddDist", "cameraTint", "fogBlockDistanceOverride", "fogColourOverride",
-	"fogOnSkybox", "middleTextUpper",
+	"fogOnSkybox",
 ]
 const backupPlayer = (id) => {
 	if (safe(() => api.getPlayerDbValue(id, DB_PLAYER))) {
@@ -1113,14 +1113,62 @@ const cameraAt = (cut, vertical, time) => {
 	return { pos, dir, fov }
 }
 const round3 = (v) => v.map((n) => Math.round(n * 1000) / 1000)
-const bakeCamera = (cut, vertical) => {
-	const keyframes = []
-	for (let i = 0; i < KEYS; i++) {
-		const t = (i / (KEYS - 1)) * cut.sec
-		const c = cameraAt(cut, vertical, t - CFG.camera.delaySec)
-		keyframes.push({ timeMs: Math.round(t * 1000), position: round3(world(c.pos)), lookDirection: round3(c.dir), fov: Math.round(c.fov * 100) / 100 })
+// カメラの動かし方は2つ。!camera で切り替える
+//   step … 1tick ごとに次の1コマを渡す。コマの間は画面側がなめらかにつなぐ（標準）
+//   path … カット全体の通り道を先に渡し、画面側だけで再生する。通り道は、カットが始まる前に数点ずつ計算しておく
+let stepOnly = true
+const bakeSome = (baked, i, count) => {
+	const cut = CUTS[i]
+	const keys = baked[i] = baked[i] || []
+	for (let n = 0; n < count && keys.length < KEYS; n++) {
+		if (n > 0 && api.isNearInterrupt()) {
+			break
+		}
+		const t = (keys.length / (KEYS - 1)) * cut.sec
+		const c = cameraAt(cut, show.vertical, t - CFG.camera.delaySec)
+		keys.push({ timeMs: Math.round(t * 1000), position: round3(world(c.pos)), lookDirection: round3(c.dir), fov: Math.round(c.fov * 100) / 100 })
 	}
-	return { mode: "path", keyframes, letterbox: !vertical && CFG.camera.letterbox, hideHud: true }
+	return keys.length >= KEYS
+}
+const frameStyle = () => ({ letterbox: !show.vertical && CFG.camera.letterbox, hideHud: true })
+const startCamera = (i) => {
+	show.step = stepOnly || show.trouble !== ""
+	if (show.step) {
+		return
+	}
+	try {
+		if (!bakeSome(show.baked, i, 8)) {
+			throw new Error("通り道の計算が間に合いませんでした")
+		}
+		api.setClientOption(show.by, "gameCamera", Object.assign({ mode: "path", keyframes: show.baked[i] }, frameStyle()))
+		const now = api.getClientOption(show.by, "gameCamera")
+		if (now && now.mode !== "path") {
+			throw new Error("通り道が受け付けられませんでした")
+		}
+	} catch (error) {
+		show.step = true
+		show.trouble = String(error)
+		safeLog(show.trouble)
+	}
+}
+// 毎tick 呼ぶ。撮影者の体もカメラと一緒に動かすので、gameCamera が効かない場合でも視点は通り道をたどる
+const EYE = 1.6
+const moveCamera = (cut, t) => {
+	const c = cameraAt(cut, show.vertical, t), next = cameraAt(cut, show.vertical, t + TICK)
+	show.camPos = c.pos
+	if (show.step) {
+		safe(() => api.setClientOption(show.by, "gameCamera", Object.assign({
+			mode: "fixed", position: round3(world(c.pos)), lookDirection: round3(c.dir), fov: Math.round(c.fov * 100) / 100,
+			blendInMs: t < TICK ? 0 : 100, blendEasing: "linear",
+		}, frameStyle())))
+	}
+	const feet = (p) => world([p[0], Math.max(footY(p[0], p[2]), p[1] - EYE), p[2]])
+	const a = feet(c.pos), b = feet(next.pos)
+	safe(() => {
+		api.setPosition(show.by, a[0], a[1], a[2])
+		api.setVelocity(show.by, (b[0] - a[0]) / TICK, (b[1] - a[1]) / TICK, (b[2] - a[2]) / TICK)
+		api.setCameraDirection(show.by, c.dir)
+	})
 }
 
 // ============================================================================
@@ -1459,7 +1507,6 @@ const battleNoise = (t, center) => {
 const chargeCut = {
 	name: "charge", sec: 4, handheld: 1.7,
 	mood: { cameraTint: [0.62, 0.5, 0.3, 0.1], fogBlockDistanceOverride: 105, fogColourOverride: "#a89a82", fogOnSkybox: true },
-	view: VIEW_A,
 	shakes: () => [{ t: CFG.shell.t + 0.03, power: 1.9, sec: 1.1 }, { t: 0.9, power: 0.35, sec: 0.4 }],
 	start() {
 		const men = LANES.slice(0, CFG.soldiers.attackers).map((l) => createSoldier({ team: "attack", lane: l[0], p: [l[0], 1, l[1] - 15.4], aim: norm([0, 0.12, 1]) }))
@@ -1508,7 +1555,6 @@ const TANK_FROM = -8.5, TANK_SPEED = 1.9
 const tankCut = {
 	name: "tank", sec: 4, handheld: 1.1,
 	mood: { cameraTint: [0.62, 0.5, 0.3, 0.1], fogBlockDistanceOverride: 105, fogColourOverride: "#a89a82", fogOnSkybox: true },
-	view: VIEW_A,
 	shakes: () => [{ t: CFG.cannon.t + 0.02, power: 1.5, sec: 0.7 }, { t: CFG.cannon.t + 0.5, power: 0.5, sec: 0.6 }],
 	start() {
 		const spots = [[-53.4, -11.5], [-46.9, -13.2], [-54.6, -7.6], [-47.4, -16.6]]
@@ -1601,7 +1647,6 @@ const DROPS = [{ jet: 0, t: 1.62 }, { jet: 1, t: 1.86 }, { jet: 0, t: 1.94 }, { 
 const strikeCut = {
 	name: "strike", sec: 3.5, handheld: 0.9,
 	mood: { cameraTint: [0.9, 0.7, 0.5, 0.05], fogBlockDistanceOverride: 230, fogColourOverride: "#c4c8cc", fogOnSkybox: false },
-	view: VIEW_B,
 	lead: (t) => mix(flightAt(0, t).p, flightAt(1, t).p, 0.35),
 	shakes: () => [{ t: 1.75, power: 1.1, sec: 1.2 }],
 	start() {
@@ -1677,7 +1722,6 @@ const BOMB_FALL = 0.5 // 着弾の何秒前から落ちてくる爆弾を見せ�
 const bombingCut = {
 	name: "bombing", sec: 3.5, handheld: 1.2,
 	mood: { cameraTint: [1, 0.5, 0.2, 0.07], fogBlockDistanceOverride: 200, fogColourOverride: "#b8a690", fogOnSkybox: false },
-	view: VIEW_B,
 	shakes: () => CFG.bombs.map((b) => ({ t: b.t + 0.03, power: 1.7, sec: 0.8 })),
 	start() {
 		return { bombs: CFG.bombs.map((b) => ({ b, house: HOUSES[b.building], model: null, hit: false, slumps: 0, next: 0, second: false })) }
@@ -1750,20 +1794,17 @@ const beginCut = (i) => {
 }
 const showCut = (i) => {
 	const cut = CUTS[i]
+	startCamera(i)
+	moveCamera(cut, 0)
 	safe(() => api.setClientOptions(show.by, cut.mood))
-	safe(() => api.setClientOption(show.by, "gameCamera", bakeCamera(cut, show.vertical)))
 	safe(() => cut.opening())
 }
 const startShow = (id, vertical) => {
 	backupPlayer(id)
 	api.setPlayerOpacity(id, 0)
 	api.setClientOptions(id, { invincible: true, gravityMultiplier: 0, speedMultiplier: 0, minChunkAddDist: [4, 3] })
-	show = { by: id, vertical, phase: "load", waited: 0, cut: 0, fires: [], debris: [], camPos: [0, 0, 0] }
+	show = { by: id, vertical, phase: "load", waited: 0, cut: 0, fires: [], debris: [], camPos: [0, 0, 0], baked: [], step: false, trouble: "" }
 	parkBody(id, VIEW_A)
-	// 最初の構図を見せながら数える
-	const c = cameraAt(chargeCut, vertical, 0)
-	api.setClientOption(id, "gameCamera", { mode: "fixed", position: world(c.pos), lookDirection: c.dir, fov: c.fov })
-	safe(() => api.setClientOptions(id, chargeCut.mood))
 	getPlan()
 }
 const cornersLoaded = () => [[-66, 1, -20], [-34, 1, -20], [-66, 1, 40], [-34, 1, 40], [30, 1, -20], [60, 1, -20], [45, 1, 36]].every((c) => {
@@ -1775,12 +1816,15 @@ const cornersLoaded = () => [[-66, 1, -20], [-34, 1, -20], [-66, 1, 40], [-34, 1
 	return false
 })
 const endShow = (text) => {
-	const id = show.by
+	const id = show.by, trouble = show.trouble
 	show = null
 	dropAllMeshes()
 	if (api.playerIsInGame(id)) {
 		restorePlayer(id)
 		say(id, text)
+		if (trouble) {
+			say(id, "カメラは「1コマずつ動かす方式」で動かしました。理由: " + trouble, "#ffcf6b")
+		}
 	}
 	if (setInfo && setInfo.dirty) {
 		repairSet()
@@ -1793,26 +1837,20 @@ const tickShow = (now) => {
 		return
 	}
 	if (show.phase === "load") {
+		// 地形が届いて、最初のカットの通り道の計算が終わったら、数えずにすぐ始める
 		show.waited++
-		if (cornersLoaded() || show.waited > 160) {
-			show.phase = "count"
+		const baked = stepOnly || bakeSome(show.baked, 0, 8)
+		if (baked && (cornersLoaded() || show.waited > 160)) {
+			show.phase = "ready"
 			show.at = now
-			show.said = -1
 			beginCut(0)
 		}
 		return
 	}
-	if (show.phase === "count") {
-		const left = Math.ceil(CFG.countdownSec - (now - show.at) / 1000)
-		if (left > 0) {
-			if (left !== show.said) {
-				show.said = left
-				api.setClientOption(id, "middleTextUpper", String(left))
-				hear("game_start_countdown_0" + clamp(4 - left, 1, 3), 0.8, 1)
-			}
+	if (show.phase === "ready") {
+		if (now - show.at < 250) { // 作ったメッシュが画面に届くまでの間
 			return
 		}
-		api.setClientOption(id, "middleTextUpper", "")
 		show.phase = "play"
 		show.at = now
 		showCut(0)
@@ -1827,18 +1865,15 @@ const tickShow = (now) => {
 		if (i >= CUTS.length) {
 			dropAllMeshes()
 			show.phase = "end"
+			safe(() => api.setVelocity(id, 0, 0, 0))
 			show.at = now
 			const ms = Math.max(1200, CFG.repairAfterSec * 1000)
 			safe(() => api.setClientOption(id, "gameCamera", { mode: "default", hideHud: true, transition: { outMs: 300, holdMs: Math.min(5000, ms - 700), inMs: 300 } }))
 			return
 		}
 		if (i !== show.cut) {
-			const cut = CUTS[i]
-			if (cut.view !== CUTS[show.cut].view) {
-				parkBody(id, cut.view)
-			}
+			showCut(i) // カメラを先に切り替える。メッシュを作る計算が打ち切られても、カメラは必ず動く
 			beginCut(i)
-			showCut(i)
 			return
 		}
 		const cut = CUTS[i]
@@ -1846,13 +1881,13 @@ const tickShow = (now) => {
 		// サーバーが重くて間があいたときは、そのぶんまとめて進める
 		show.frames = clamp((local - show.last) / TICK, 0, 4)
 		show.last = local
-		show.camPos = cameraAt(cut, show.vertical, local).pos
+		moveCamera(cut, local)
+		if (i + 1 < CUTS.length && !stepOnly) {
+			bakeSome(show.baked, i + 1, 3)
+		}
 		cut.tick(show.actors, local)
 		tickFires(local)
 		tickDebris()
-		if (Math.floor(local * 20) % 10 === 0) { // 押されて動いても、体を戻す
-			parkBody(id, cut.view)
-		}
 		saveMeshes()
 		return
 	}
@@ -1867,7 +1902,7 @@ const tickShow = (now) => {
 const canDirect = (id) => CFG.anyoneCanDirect || CFG.directors.includes(api.getEntityName(id)) || (!!api.ownerDbId && api.getPlayerDbId(id) === api.ownerDbId)
 const runCommand = (id, text) => {
 	const words = text.trim().toLowerCase().split(/\s+/)
-	if (!["!buildset", "!play", "!stop", "!resetset"].includes(words[0])) {
+	if (!["!buildset", "!play", "!stop", "!resetset", "!camera"].includes(words[0])) {
 		return false
 	}
 	if (!canDirect(id)) {
@@ -1891,6 +1926,12 @@ const runCommand = (id, text) => {
 	}
 	if (show || builder) {
 		say(id, show ? "撮影中です。止めるには !stop" : "建築中です。止めるには !stop", "#ffcf6b")
+		return true
+	}
+	if (words[0] === "!camera") {
+		stepOnly = !stepOnly
+		safe(() => (stepOnly ? api.deleteLobbyDbValue(DB_CAMERA) : api.setLobbyDbValue(DB_CAMERA, "path")))
+		say(id, stepOnly ? "カメラを「1コマずつ動かす方式」に戻しました（標準）" : "カメラを「通り道を先に渡す方式」にしました。もう一度 !camera で戻ります")
 		return true
 	}
 	if (words[0] === "!buildset") {
@@ -1917,6 +1958,7 @@ const boot = () => {
 	booted = true
 	clearLeftovers()
 	setInfo = safe(() => JSON.parse(api.getLobbyDbValue(DB_SET))) || null
+	stepOnly = safe(() => api.getLobbyDbValue(DB_CAMERA)) !== "path"
 	for (const id of api.getPlayerIds()) {
 		if (safe(() => api.getPlayerDbValue(id, DB_PLAYER))) {
 			restorePlayer(id)
@@ -1954,7 +1996,7 @@ onPlayerJoin = (playerId) => {
 	if (safe(() => api.getPlayerDbValue(playerId, DB_PLAYER))) {
 		restorePlayer(playerId)
 	} else if (safe(() => canDirect(playerId))) {
-		say(playerId, "WAR CINEMATIC DIRECTOR   !buildset 建築   !play 横画面   !play short 縦画面   !stop 停止   !resetset 修復", "#ffd27a")
+		say(playerId, "WAR CINEMATIC DIRECTOR   !buildset 建築   !play 横画面   !play short 縦画面   !stop 停止   !resetset 修復   !camera カメラの方式", "#ffd27a")
 	}
 }
 onPlayerLeave = (playerId) => {

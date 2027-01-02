@@ -44,19 +44,19 @@ const CFG = {
 	// accel エンジン全開のときの加速。速くなるほど空気の抵抗で伸びが鈍り、boost で釣り合う  takeoff 滑走して浮く速さ
 	// load 装弾数  reloadSec 撃ち切ってから満タンまでの秒数  intervalMs 次の1発までの間
 	fighter_light: {
-		hp: 260, cruise: 22, boost: 39, turn: 3.4, accel: 13, takeoff: 15, climb: 14, side: 12,
+		hp: 260, cruise: 22, boost: 39, turn: 3.9, accel: 17, takeoff: 15, climb: 17, side: 15,
 		gun: { damage: 5, intervalMs: 50, load: 500, reloadSec: 5, range: 130, hitRadius: 1.8, spread: 0.01 },
 		bomb: { damage: 70, radius: 6, intervalMs: 300, load: 4, reloadSec: 8 },
 		missile: { damage: 70, radius: 5, intervalMs: 900, load: 2, reloadSec: 12, speed: 58, turn: 1.9 },
 	},
 	fighter_heavy: {
-		hp: 540, cruise: 21, boost: 36, turn: 2, accel: 11, takeoff: 18, climb: 11, side: 9,
+		hp: 540, cruise: 21, boost: 36, turn: 2.8, accel: 15, takeoff: 18, climb: 15, side: 13,
 		gun: { damage: 7, intervalMs: 100, load: 320, reloadSec: 6, range: 140, hitRadius: 1.8, spread: 0.012 },
 		bomb: { damage: 80, radius: 6.5, intervalMs: 300, load: 4, reloadSec: 8 },
 		missile: { damage: 130, radius: 7, intervalMs: 600, load: 6, reloadSec: 12, speed: 64, turn: 2.2 },
 	},
 	bomber: {
-		hp: 380, cruise: 15, boost: 27, turn: 1.25, accel: 8, takeoff: 14, climb: 9, side: 7,
+		hp: 380, cruise: 15, boost: 27, turn: 1.9, accel: 11, takeoff: 14, climb: 13, side: 11,
 		gun: { damage: 5, intervalMs: 100, load: 240, reloadSec: 6, range: 120, hitRadius: 1.8, spread: 0.014 },
 		bomb: { damage: 240, radius: 14, intervalMs: 400, load: 6, reloadSec: 10 },
 		missile: { damage: 70, radius: 5, intervalMs: 1000, load: 2, reloadSec: 14, speed: 56, turn: 1.8 },
@@ -65,17 +65,17 @@ const CFG = {
 	// --- 軍艦。main 左クリック、torpedo と aa 右クリック ---
 	destroyer: {
 		hp: 1200, speed: 17, reverse: 8, turn: 1.05, accel: 8,
-		main: { damage: 70, radius: 4, intervalMs: 450, load: 12, reloadSec: 5, speed: 95, gravity: 14, turretRate: 2.8 },
+		main: { damage: 70, radius: 4, intervalMs: 450, load: 12, reloadSec: 5, speed: 95, gravity: 14, turretRate: 4 },
 		torpedo: { damage: 380, radius: 6, intervalMs: 700, load: 4, reloadSec: 14, speed: 22, range: 170 },
 	},
 	cruiser: {
 		hp: 2100, speed: 13, reverse: 6.5, turn: 0.75, accel: 5.5,
-		main: { damage: 75, radius: 5, intervalMs: 800, load: 8, reloadSec: 6, speed: 92, gravity: 14, turretRate: 2 },
+		main: { damage: 75, radius: 5, intervalMs: 800, load: 8, reloadSec: 6, speed: 92, gravity: 14, turretRate: 3 },
 		aa: { damage: 7, intervalMs: 50, load: 320, reloadSec: 6, range: 180, hitRadius: 3, spread: 0.012, airMult: 1.8, turretRate: 6 },
 	},
 	battleship: {
 		hp: 4600, speed: 9, reverse: 4.5, turn: 0.45, accel: 3.2,
-		main: { damage: 230, radius: 13, intervalMs: 1300, load: 3, reloadSec: 8, speed: 74, gravity: 16, turretRate: 1, mesh: true },
+		main: { damage: 230, radius: 13, intervalMs: 1300, load: 3, reloadSec: 8, speed: 74, gravity: 16, turretRate: 1.7, mesh: true },
 		aa: { damage: 5, intervalMs: 100, load: 200, reloadSec: 7, range: 140, hitRadius: 2.5, spread: 0.018, airMult: 1.6 },
 	},
 	carrier: {
@@ -87,11 +87,11 @@ const CFG = {
 	// --- 飛行 ---
 	autoAvoid: true, // 地面・海面・建物にぶつかる前に、自動で上昇する。しゃがみで下降している間は降りられる
 	avoidHeight: 3, // 自動で保つ、地面や海面からの高さ
-	engineSec: 1.1, // エンジンの回転が、止まった状態から全開になるまでの秒数
-	airBrake: 13, // 空中で S を押したときの減速
+	engineSec: 0.6, // エンジンの回転が、止まった状態から全開になるまでの秒数
+	airBrake: 22, // 空中で S を押したときの減速
 	divePull: 9, // 急降下で増える速さ（真下のとき、1秒あたり）
 	climbDrag: 5, // 上昇で失う速さ（真上のとき、1秒あたり）
-	launchHoldMs: 1300, // 空母で、エンジンを全開にしてから走り出すまでの時間
+	launchHoldMs: 1000, // 空母で、エンジンを全開にしてから走り出すまでの時間
 	launchAccel: 9, // 空母の甲板を走るときの加速。建築した甲板が短いときは、飛び出す速さに届くよう自動で強くする
 	launchMinDeck: 10, // 建築した甲板で、前方に必要な長さ
 	maxAltitude: 240,
@@ -106,6 +106,7 @@ const CFG = {
 	flareCooldownSec: 9,
 	flareSec: 2.5, // この間、ミサイルは自分をねらえない
 
+	aimAssist: 5, // 画面中央からこの角度（度）までの敵に、機銃・主砲・対空砲・魚雷のねらいを自動で合わせる。0 なら切る
 	gunShipMult: 0.3, // 戦闘機の機銃を軍艦に当てたときの倍率
 	hurtPlayers: true, // 乗り物に乗っていないプレイヤーにもダメージを与える
 	riderDamageMult: 1, // 乗っている人が受けるはずだったダメージを、機体や軍艦のHPから引くときの倍率
@@ -113,7 +114,7 @@ const CFG = {
 	shipHoldMs: 2500, // 軍艦で撃ったあと、視線の方へ曲がらずに針路を保つ時間
 
 	// --- 表示とカメラ ---
-	hudFlyMs: 1000, // 画面中央に流れる情報を出す間隔。0 なら出さない（右側の表示はいつも出る）
+	helpSec: 20, // 乗ってからこの秒数だけ、右側に操作の説明も出す
 	camera: { // zoom 後ろへ離れる距離、lift 上げる高さ
 		plane: { zoom: 13, lift: 3 }, destroyer: { zoom: 26, lift: 5 }, cruiser: { zoom: 31, lift: 6 }, battleship: { zoom: 38, lift: 7 }, carrier: { zoom: 40, lift: 8 },
 	},
@@ -198,6 +199,7 @@ const liveIds = new Set() // このコードが作って、まだ消していな
 const lastSpawn = new Map()
 const lastAlt = new Map() // 右クリックの押しっぱなしを見分けるための時刻
 let builder = null // 建築の進み具合
+const taught = new Set() // 操作の説明を見せた人と乗り物
 let deckSpot = null // !setdeck で決めた発艦の場所 { at: [x, 甲板の上の面, z], yaw }
 let seaByHand = false // 海面の高さを、だれかが決めたか
 let booted = false
@@ -1028,7 +1030,7 @@ const boardVehicle = (pid, v, now) => {
 	const mobile = !!safe(() => api.isMobile(pid), false)
 	const old = saveOptions(pid, OPTION_KEYS)
 	const m = {
-		pid, v, old, mobile, keys: new Set(), link: newLink(), hud: "", warned: false, warnAt: 0, flyAt: now + 800, exitAskedAt: 0, lock: null,
+		pid, v, old, mobile, keys: new Set(), link: newLink(), hud: "", warned: false, warnAt: 0, helpUntil: now + CFG.helpSec * 1000, noticeText: "", exitAskedAt: 0, lock: null,
 		holdCourse: false, holdUntil: 0, // 軍艦の針路を保つか
 		leftUntil: 0, leftOnce: 0, altUntil: 0, // この時刻まで、左クリック・右クリックの武器を撃つ
 	}
@@ -1070,6 +1072,11 @@ const boardVehicle = (pid, v, now) => {
 	v.audio = safe(() => track(liveIds.size >= CFG.maxMeshes ? null : api.attemptCreateAudioEntity(v.drawn[0], v.drawn[1], v.drawn[2], type.plane ? "carDriveLoop" : "vanIdleLoop", 0.5, { refDistance: 10, maxHearDist: 90, rate: type.plane ? 1.5 : 0.6 })), null)
 	sound("carEngineStart", 0.7, type.plane ? 1.2 : 0.6, v.drawn, 50)
 	say(pid, type.name + "に乗りました", GOOD)
+	const lesson = pid + (type.plane ? "/plane" : "/" + type.key)
+	if (taught.has(lesson)) { // 操作の説明は、初めて乗ったときだけ
+		return
+	}
+	taught.add(lesson)
 	if (type.plane) {
 		say(pid, "見ている方向へ飛びます。" + keyName("forward") + " 離陸・全速   " + keyName("back") + " 減速・停止   " + keyName("left") + "/" + keyName("right") + " 横移動   " + keyName("up") + " 上昇   しゃがみ（または " + keyName("down") + "） 下降・着陸")
 		say(pid, (mobile ? "画面のボタンで 爆弾・ミサイル・機銃・フレア" : "左クリック 爆弾（長押しで連続）   右クリック 追尾ミサイル   " + keyName("gun") + " 機銃   " + keyName("flare") + " フレア") + "   降りる !exit か " + keyName("exit"))
@@ -1425,7 +1432,7 @@ const steerAir = (v, m, view, down, now, dt) => {
 	const goal = catapult ? dirOf(v.yaw, now < v.dipUntil ? 0 : 0.16) : view
 	const angle = Math.acos(clamp(dot(v.forward, goal), -1, 1))
 	const old = v.yaw
-	const dir = turnToward(v.forward, goal, Math.min(cfg.turn * dt, angle * (catapult ? 0.15 : 0.4)))
+	const dir = turnToward(v.forward, goal, Math.min(cfg.turn * dt, angle * (catapult ? 0.15 : 0.55)))
 	if (Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2]) > 0.05) {
 		v.yaw = nearAngle(yawOf(dir), v.yaw)
 	}
@@ -1438,20 +1445,20 @@ const steerAir = (v, m, view, down, now, dt) => {
 	if (slow || (!fast && v.throttle === 0)) {
 		const target = landing && !m.keys.has("back") && v.gap > 1 ? 5 : 0
 		spool(v, 0.35, dt)
-		v.speed = toward(v.speed, target, clamp(Math.abs(target - v.speed) * 2.2, 2, CFG.airBrake) * dt)
+		v.speed = toward(v.speed, target, clamp(Math.abs(target - v.speed) * 3, 3, CFG.airBrake) * dt)
 		v.throttle = v.speed < 0.5 ? 0 : cfg.cruise
 	} else { // 推力と空気の抵抗の差で加速する。降下で速くなり、上昇と急旋回で遅くなる
 		const level = (cfg.cruise / cfg.boost) * (cfg.cruise / cfg.boost) // 巡航の速さを保つ回転
 		spool(v, fast ? 1 : clamp(level + (cfg.cruise - v.speed) * 0.06, level * 0.4, 1), dt)
 		const drag = (v.speed / cfg.boost) * (v.speed / cfg.boost)
 		const slope = dir[1] * (dir[1] < 0 ? CFG.divePull : CFG.climbDrag)
-		v.speed = clamp(v.speed + (cfg.accel * (v.power - drag) - slope - Math.abs(turning) * 0.8) * dt, 0, cfg.boost * 1.25)
+		v.speed = clamp(v.speed + (cfg.accel * (v.power - drag) - slope - Math.abs(turning) * 0.4) * dt, 0, cfg.boost * 1.25)
 		v.throttle = cfg.cruise
 	}
 	const side = (m.keys.has("right") ? 1 : 0) - (m.keys.has("left") ? 1 : 0)
 	const climb = (m.keys.has("up") ? 1 : 0) - (down ? 1 : 0)
-	v.side += (side * cfg.side - v.side) * 0.25
-	v.climb += (climb * cfg.climb - v.climb) * 0.3
+	v.side += (side * cfg.side - v.side) * 0.4
+	v.climb += (climb * cfg.climb - v.climb) * 0.45
 	v.roll += (clamp(-turning * 0.5 - (v.side / cfg.side) * 0.45, -1, 1) - v.roll) * 0.3
 	const want = add(scale(dirOf(v.yaw, v.pitch), v.speed), [Math.cos(v.yaw), 0, -Math.sin(v.yaw)], v.side)
 	want[1] += v.climb
@@ -1733,8 +1740,9 @@ const tickShip = (v, now, dt) => {
 // 13. 武器
 // ============================================================================
 const notice = (m, text, now) => {
-	if (now >= m.v.noticeAt) { // 同じ知らせを、押している間じゅう出さない
+	if (now >= m.v.noticeAt && (text !== m.noticeText || now >= m.v.noticeAt + 8000)) { // 同じ知らせを、押している間じゅう出さない
 		m.v.noticeAt = now + 1800
+		m.noticeText = text
 		say(m.pid, text, WARN)
 	}
 }
@@ -1782,11 +1790,55 @@ const aimLine = (m) => {
 	const cam = raised ? info.camPos : add(info.camPos, [0, lift, 0])
 	return { start: add(cam, dir, Math.max(0, dot(sub(m.v.center, cam), dir))), dir }
 }
-// 画面中央が指している地点
+// 画面中央のすぐ近くにいる敵。地形の陰にいる相手は除く
+const assistTarget = (m, start, dir, range) => {
+	let best = null
+	let least = CFG.aimAssist * DEG
+	const consider = (pos, size, vel) => {
+		const gap = sub(pos, start)
+		const dist = len(gap)
+		if (dist < 5 || dist > range) {
+			return
+		}
+		const off = Math.acos(clamp(dot(gap, dir) / dist, -1, 1)) - Math.atan(size / dist)
+		if (off < least && blockDistance(start, scale(gap, 1 / dist), dist - 3) < 0) {
+			least = off
+			best = { pos, vel }
+		}
+	}
+	for (const other of vehicles) {
+		if (!isMine(m.v, other)) {
+			consider(coreOf(other), other.type.plane ? 1 : other.type.beam, other.vel)
+		}
+	}
+	for (const b of getBodies()) {
+		if (b.id !== m.pid) {
+			consider(add(b.feet, [0, 1, 0]), 0.5, null)
+		}
+	}
+	return best
+}
+// 画面中央が指している地点。敵が近くにいれば、そちらへ寄せる。相手の動く速さは m.aimVel に入れる
 const aimPoint = (m, range, grow, open) => {
 	const { start, dir } = aimLine(m)
 	const hit = firstHit(start, dir, range, m, grow, open)
+	m.aimVel = hit && hit.v ? hit.v.vel : null
+	if (CFG.aimAssist > 0 && !(hit && (hit.v || hit.id))) {
+		const near = assistTarget(m, start, dir, range)
+		if (near) {
+			m.aimVel = near.vel
+			return near.pos
+		}
+	}
 	return add(start, dir, hit ? Math.max(hit.dist, 5) : range)
+}
+// 動く相手に、速さ speed の弾が着くころの位置
+const leadPoint = (from, at, vel, speed) => {
+	let point = at
+	for (let i = 0; vel && i < 3; i++) {
+		point = add(at, vel, Math.min(len(sub(point, from)) / speed, 8))
+	}
+	return point
 }
 // 速さ speed・重力 g の弾が、横 flat・高さ up の所へ届く角度。届かなければ、いちばん遠くへ飛ぶ角度
 const arcPitch = (flat, up, speed, g) => {
@@ -1802,6 +1854,7 @@ const aimTurrets = (v, m, dt) => {
 	const { cfg, turrets } = v.type
 	if (!m.aim || (tickCount + v.n) % 3 === 0) {
 		m.aim = aimPoint(m, 320, 2, !cfg.main)
+		m.aim = cfg.main ? leadPoint(v.center, m.aim, m.aimVel, cfg.main.speed * 0.95) : m.aim // 船が動く先をねらう
 	}
 	let moved = false
 	v.turrets.forEach((t, n) => {
@@ -1982,7 +2035,7 @@ const fireMissile = (v, m, now) => {
 const flares = [] // { pos, vel, until }
 const useFlare = (v, m, now) => {
 	if (now < v.flareReadyAt) {
-		notice(m, "フレアの準備中です。あと " + ((v.flareReadyAt - now) / 1000).toFixed(1) + " 秒", now)
+		notice(m, "フレアの準備中です。残り時間は右側に出ています", now)
 		return
 	}
 	v.flareReadyAt = now + CFG.flareCooldownSec * 1000
@@ -2093,7 +2146,12 @@ const fireMain = (v, m, now) => {
 const fireTorpedo = (v, m, now) => {
 	const cfg = v.type.cfg.torpedo
 	const view = api.getPlayerFacingInfo(m.pid).dir
-	const dir = norm([view[0], 0, view[2]], dirOf(v.yaw, 0))
+	let dir = norm([view[0], 0, view[2]], dirOf(v.yaw, 0))
+	const at = aimPoint(m, cfg.range, 2, true)
+	if (m.aimVel) { // ねらっている船が動く先へ走らせる
+		const to = sub(leadPoint(v.center, at, m.aimVel, cfg.speed), v.center)
+		dir = norm([to[0], 0, to[2]], dir)
+	}
 	const from = add(pointOn(v, [0, 0, -2]), dir, 2.5)
 	from[1] = waterline() - 0.12
 	if (!launch(m, "torpedo", cfg, from, scale(dir, cfg.speed), now, { until: now + (cfg.range / cfg.speed) * 1000 })) {
@@ -2291,6 +2349,7 @@ const hudRows = (v, m, now) => {
 		[type.name, "#ffe9a8"],
 		["HP  " + hp + " / " + cfg.hp, hp > cfg.hp * 0.6 ? GOOD : hp > cfg.hp * 0.3 ? WARN : BAD],
 	]
+	const help = []
 	const key = (mouse, mobile) => (m.mobile ? mobile : mouse)
 	if (type.plane) {
 		const mode = v.run ? (v.run.going ? "発艦" : "発艦準備") : v.state === "ground" ? (v.speed > 1 ? "滑走" : v.deck ? "甲板" : "地上") : v.speed < 1 ? "ホバリング" : v.speed > cfg.cruise + 2 ? "全速" : "飛行中"
@@ -2300,7 +2359,7 @@ const hudRows = (v, m, now) => {
 		rows.push(["機銃 [" + keyName("gun") + "]  " + ammoText(v, "gun", now), ammoColor(v, "gun")])
 		rows.push(["フレア [" + keyName("flare") + "]  " + (now < v.flareUntil ? "作動中" : now < v.flareReadyAt ? "準備中 " + seconds(v.flareReadyAt, now) : "READY"), now < v.flareReadyAt ? WARN : GOOD])
 		rows.push(m.lock ? ["ロックオン  " + m.lock.name + "  " + Math.round(m.lock.dist) + "m", BAD] : ["ロックオン  なし", "#b8c4cc"])
-		rows.push([v.state === "ground" ? keyName("forward") + " 滑走して離陸（速度 " + cfg.takeoff + "）   " + keyName("up") + " 真上に離陸" : keyName("forward") + " 全速  " + keyName("back") + " 停止  " + keyName("up") + " 上昇  しゃがみ 下降", "#b8c4cc"])
+		help.push([v.state === "ground" ? keyName("forward") + " 滑走して離陸（速度 " + cfg.takeoff + "）   " + keyName("up") + " 真上に離陸" : keyName("forward") + " 全速  " + keyName("back") + " 停止  " + keyName("up") + " 上昇  しゃがみ 下降", "#b8c4cc"])
 	} else {
 		rows.push(["速度  " + Math.abs(v.speed).toFixed(1) + (v.speed < -0.1 ? "  後進" : ""), "#ffffff"])
 		if (cfg.main) {
@@ -2317,10 +2376,10 @@ const hudRows = (v, m, now) => {
 		}
 		const held = m.holdCourse || now < m.holdUntil
 		rows.push(["針路  " + (!held ? "視線の方へ曲がる" : m.holdCourse ? "保持（" + keyName("forward") + " を押し直すと視線の方へ）" : "射撃中のため保持"), held ? WARN : GOOD])
-		rows.push([keyName("forward") + " 前進  " + keyName("back") + " 後進  " + keyName("left") + "/" + keyName("right") + " 舵", "#b8c4cc"])
+		help.push([keyName("forward") + " 前進  " + keyName("back") + " 後進  " + keyName("left") + "/" + keyName("right") + " 舵", "#b8c4cc"])
 	}
-	rows.push(["降りる  !exit か " + keyName("exit"), "#b8c4cc"])
-	return rows
+	help.push(["降りる  !exit か " + keyName("exit"), "#b8c4cc"])
+	return now < m.helpUntil || v.state === "ground" ? rows.concat(help) : rows
 }
 const updateHud = (v, m, now) => {
 	if (v.type.plane) {
@@ -2332,18 +2391,6 @@ const updateHud = (v, m, now) => {
 		m.hud = text
 		api.setClientOption(m.pid, "RightInfoText", rows.map((row, i) => ({ str: row[0] + (i < rows.length - 1 ? "\n" : ""), style: { color: row[1] } })))
 	}
-	if (CFG.hudFlyMs > 0 && now >= m.flyAt && !m.warned) {
-		m.flyAt = now + CFG.hudFlyMs
-		const { cfg } = v.type
-		const parts = [v.type.name, "HP " + Math.ceil(v.hp), "速度 " + Math.round(Math.abs(v.speed))]
-		const names = { bomb: "爆弾", missile: "ミサイル", gun: "機銃", main: "主砲", torpedo: "魚雷", aa: "対空砲" }
-		for (const name of ["bomb", "missile", "gun", "main", "torpedo", "aa"]) {
-			if (cfg[name]) {
-				parts.push(names[name] + " " + (v.ammo[name].left > 0 ? v.ammo[name].left : "装填中"))
-			}
-		}
-		safe(() => api.sendFlyingMiddleMessage(m.pid, [{ str: parts.join("   "), style: { color: "#e6f0f7" } }], 100, CFG.hudFlyMs))
-	}
 }
 // ミサイルに追われている間、警告を出し続ける
 const warningText = (v) => "[WARNING] MISSILE INCOMING!" + (v.type.plane ? " Press " + keyName("flare") + " for FLARE" : v.type.cfg.aa ? " 対空砲で撃ち落とせます" : "")
@@ -2351,10 +2398,10 @@ const warnMissile = (m, now) => {
 	if (!m.warned) {
 		m.warned = true
 		safe(() => api.setClientOption(m.pid, "middleTextLower", [{ str: warningText(m.v), style: { color: "#ff4a3d" } }]))
+		safe(() => api.sendFlyingMiddleMessage(m.pid, [{ str: warningText(m.v), style: { color: "#ff4a3d" } }], 100, 1500)) // 流れるのは、追われ始めの1回だけ
 	}
 	if (now >= m.warnAt) {
 		m.warnAt = now + 600
-		safe(() => api.sendFlyingMiddleMessage(m.pid, [{ str: warningText(m.v), style: { color: "#ff4a3d" } }], 100, 650))
 		safe(() => api.playSound(m.pid, "beep", 0.6, 1.6))
 	}
 }

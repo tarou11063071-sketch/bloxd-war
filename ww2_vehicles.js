@@ -7,12 +7,16 @@
 //   !plane <1|2|3>       目の前に戦闘機を出す   1 軽戦闘機  2 重戦闘機  3 急降下爆撃機
 //   !ship <1|2|3|4>      目の前の海に軍艦を出す 1 駆逐艦  2 軽巡洋艦  3 戦艦  4 航空母艦
 //   !board / !exit       近くの機体・軍艦に乗る / 降りる（乗るのは右クリックでもよい）
-//   !launch <1|2|3>      空母から戦闘機で発艦する
+//   !setdeck             ブロックで建てた空母の、発艦の場所を決める（甲板の後ろに立ち、艦首を向いて打つ。!setdeck off で取り消し）
+//   !launch <1|2|3>      空母の甲板を滑走して発艦する。!setdeck をしていなければ、立っている所から向いている方向へ走る
 //   !clearvehicles       機体・軍艦・弾をすべて消す
 //
 // 戦闘機  見ている方向へ飛ぶ。W 全速  S 減速・停止  A/D 横移動  Space 上昇  しゃがみ 下降・着陸
 //         左クリック 爆弾（長押しで連続）  右クリック 追尾ミサイル  F 機銃  R フレア
-// 軍艦    見ている方向へ曲がる。W 前進  S 減速・後進  左クリック 主砲  右クリック 魚雷・対空砲
+//         地上では W で滑走し、機種ごとの速さ（takeoff）に達すると浮く。空母からは !launch で甲板を滑走して飛び出す
+// 軍艦    W 前進  S 減速・後進  A/D 舵。舵を使わなければ、見ている方向へ曲がる
+//         A/D を使ったあとと射撃中は、いまの針路を保つので、よそ見をして砲を向けられる。W を押し直すと、また視線の方へ曲がる
+//         左クリック 主砲  右クリック 魚雷・対空砲
 // ============================================================================
 (() => {
 const CFG = {
@@ -37,21 +41,22 @@ const CFG = {
 	boardRangeShip: 25, // 軍艦は船体からこの距離まで
 
 	// --- 戦闘機。速さはブロック毎秒、turn は1秒に曲がれる角度（ラジアン） ---
+	// accel エンジン全開のときの加速。速くなるほど空気の抵抗で伸びが鈍り、boost で釣り合う  takeoff 滑走して浮く速さ
 	// load 装弾数  reloadSec 撃ち切ってから満タンまでの秒数  intervalMs 次の1発までの間
 	fighter_light: {
-		hp: 260, cruise: 22, boost: 39, turn: 3.4, accel: 20, climb: 14, side: 12,
+		hp: 260, cruise: 22, boost: 39, turn: 3.4, accel: 13, takeoff: 15, climb: 14, side: 12,
 		gun: { damage: 5, intervalMs: 50, load: 500, reloadSec: 5, range: 130, hitRadius: 1.8, spread: 0.01 },
 		bomb: { damage: 70, radius: 6, intervalMs: 300, load: 4, reloadSec: 8 },
 		missile: { damage: 70, radius: 5, intervalMs: 900, load: 2, reloadSec: 12, speed: 58, turn: 1.9 },
 	},
 	fighter_heavy: {
-		hp: 540, cruise: 21, boost: 36, turn: 2, accel: 15, climb: 11, side: 9,
+		hp: 540, cruise: 21, boost: 36, turn: 2, accel: 11, takeoff: 18, climb: 11, side: 9,
 		gun: { damage: 7, intervalMs: 100, load: 320, reloadSec: 6, range: 140, hitRadius: 1.8, spread: 0.012 },
 		bomb: { damage: 80, radius: 6.5, intervalMs: 300, load: 4, reloadSec: 8 },
 		missile: { damage: 130, radius: 7, intervalMs: 600, load: 6, reloadSec: 12, speed: 64, turn: 2.2 },
 	},
 	bomber: {
-		hp: 380, cruise: 15, boost: 27, turn: 1.25, accel: 10, climb: 9, side: 7,
+		hp: 380, cruise: 15, boost: 27, turn: 1.25, accel: 8, takeoff: 14, climb: 9, side: 7,
 		gun: { damage: 5, intervalMs: 100, load: 240, reloadSec: 6, range: 120, hitRadius: 1.8, spread: 0.014 },
 		bomb: { damage: 240, radius: 14, intervalMs: 400, load: 6, reloadSec: 10 },
 		missile: { damage: 70, radius: 5, intervalMs: 1000, load: 2, reloadSec: 14, speed: 56, turn: 1.8 },
@@ -59,22 +64,22 @@ const CFG = {
 
 	// --- 軍艦。main 左クリック、torpedo と aa 右クリック ---
 	destroyer: {
-		hp: 1200, speed: 14, reverse: 6, turn: 0.75, accel: 4.5,
+		hp: 1200, speed: 17, reverse: 8, turn: 1.05, accel: 8,
 		main: { damage: 70, radius: 4, intervalMs: 450, load: 12, reloadSec: 5, speed: 95, gravity: 14, turretRate: 2.8 },
 		torpedo: { damage: 380, radius: 6, intervalMs: 700, load: 4, reloadSec: 14, speed: 22, range: 170 },
 	},
 	cruiser: {
-		hp: 2100, speed: 10.5, reverse: 5, turn: 0.5, accel: 3,
+		hp: 2100, speed: 13, reverse: 6.5, turn: 0.75, accel: 5.5,
 		main: { damage: 75, radius: 5, intervalMs: 800, load: 8, reloadSec: 6, speed: 92, gravity: 14, turretRate: 2 },
 		aa: { damage: 7, intervalMs: 50, load: 320, reloadSec: 6, range: 180, hitRadius: 3, spread: 0.012, airMult: 1.8, turretRate: 6 },
 	},
 	battleship: {
-		hp: 4600, speed: 6.5, reverse: 3, turn: 0.26, accel: 1.4,
+		hp: 4600, speed: 9, reverse: 4.5, turn: 0.45, accel: 3.2,
 		main: { damage: 230, radius: 13, intervalMs: 1300, load: 3, reloadSec: 8, speed: 74, gravity: 16, turretRate: 1, mesh: true },
 		aa: { damage: 5, intervalMs: 100, load: 200, reloadSec: 7, range: 140, hitRadius: 2.5, spread: 0.018, airMult: 1.6 },
 	},
 	carrier: {
-		hp: 3200, speed: 8.5, reverse: 4, turn: 0.28, accel: 1.8,
+		hp: 3200, speed: 11, reverse: 5, turn: 0.45, accel: 3.8,
 		aa: { damage: 7, intervalMs: 50, load: 400, reloadSec: 6, range: 170, hitRadius: 3, spread: 0.014, airMult: 1.7, turretRate: 6 },
 	},
 	topUpSec: 4, // 撃ち残しがあっても、この秒数撃たなければ装填を始める
@@ -82,7 +87,13 @@ const CFG = {
 	// --- 飛行 ---
 	autoAvoid: true, // 地面・海面・建物にぶつかる前に、自動で上昇する。しゃがみで下降している間は降りられる
 	avoidHeight: 3, // 自動で保つ、地面や海面からの高さ
-	takeoffSpeed: 9, // 地上で W を押して、この速さになると浮く
+	engineSec: 1.1, // エンジンの回転が、止まった状態から全開になるまでの秒数
+	airBrake: 13, // 空中で S を押したときの減速
+	divePull: 9, // 急降下で増える速さ（真下のとき、1秒あたり）
+	climbDrag: 5, // 上昇で失う速さ（真上のとき、1秒あたり）
+	launchHoldMs: 1300, // 空母で、エンジンを全開にしてから走り出すまでの時間
+	launchAccel: 9, // 空母の甲板を走るときの加速。建築した甲板が短いときは、飛び出す速さに届くよう自動で強くする
+	launchMinDeck: 10, // 建築した甲板で、前方に必要な長さ
 	maxAltitude: 240,
 	crashDamagePerSpeed: 3, // 壁にぶつかったときのダメージ = 速さ x この値
 	bombGravity: 22,
@@ -99,6 +110,8 @@ const CFG = {
 	hurtPlayers: true, // 乗り物に乗っていないプレイヤーにもダメージを与える
 	riderDamageMult: 1, // 乗っている人が受けるはずだったダメージを、機体や軍艦のHPから引くときの倍率
 
+	shipHoldMs: 2500, // 軍艦で撃ったあと、視線の方へ曲がらずに針路を保つ時間
+
 	// --- 表示とカメラ ---
 	hudFlyMs: 1000, // 画面中央に流れる情報を出す間隔。0 なら出さない（右側の表示はいつも出る）
 	camera: { // zoom 後ろへ離れる距離、lift 上げる高さ
@@ -109,7 +122,7 @@ const CFG = {
 
 	// --- !setupbase で作る範囲（立っている所から見た距離）。この中にある地形や建物は消える ---
 	base: { west: 50, east: 100, south: 45, north: 105, seaDepth: 3, clearHeight: 7, blocksPerTick: 1600 },
-	// --- 管理者用のコマンド（!setupbase、!sealevel、!clearvehicles）---
+	// --- 管理者用のコマンド（!setupbase、!sealevel、!setdeck、!clearvehicles）---
 	anyoneCanAdmin: false, // true にすると、だれでも使える。false なら、ワールドの持ち主と admins の人だけ
 	admins: [], // プレイヤー名の一覧
 }
@@ -173,6 +186,7 @@ const matToEuler = (m) => [-Math.asin(clamp(m[5], -1, 1)), Math.atan2(m[2], m[8]
 // ============================================================================
 const DB_IDS = "ww2_vehicles_standalone_v1" // 出ているメッシュと音の控え
 const DB_SEA = "ww2_sea_level_v1"
+const DB_DECK = "ww2_launch_deck_v1"
 const DB_RIDER = "ww2_rider_options_v1" // 乗る前の画面の設定の控え（プレイヤーごと）
 
 const vehicles = new Set() // 出ている機体と軍艦
@@ -184,6 +198,7 @@ const liveIds = new Set() // このコードが作って、まだ消していな
 const lastSpawn = new Map()
 const lastAlt = new Map() // 右クリックの押しっぱなしを見分けるための時刻
 let builder = null // 建築の進み具合
+let deckSpot = null // !setdeck で決めた発艦の場所 { at: [x, 甲板の上の面, z], yaw }
 let seaByHand = false // 海面の高さを、だれかが決めたか
 let booted = false
 let idsDirty = false // 控えが古い
@@ -417,7 +432,7 @@ const placeBox = (id, pos, height, rot) => {
 // 6. 機体と軍艦の形
 //
 // parts の pos は部品の中心で [右, 上, 前]。機体は機体の中心、軍艦は水面の高さが原点
-//   prop … プロペラとして回る   gearUp … 飛行中にしまう位置   payload … 爆弾を持っている間だけ見せる
+//   prop … プロペラとして回る   gearUp … しまう位置。しまい終えるとメッシュを消す   payload … 爆弾を持っている間だけメッシュを出す
 //   turret … 砲塔の番号。砲塔と一緒に回る   gun … true なら砲身として上下にも動く
 // ============================================================================
 // 2点を結ぶ棒。w は太さ（横）、h は太さ（縦）
@@ -456,7 +471,6 @@ const HEAVY_PARTS = [
 	{ size: [0.52, 0.46, 1.2], pos: [0, 0.6, 0.15], color: GLASS, glow: true },
 	{ size: [6.6, 0.17, 1.5], pos: [0, -0.22, 0.6], color: SILVER },
 	...both((s) => ({ size: [0.36, 0.34, 1.5], pos: [1.95 * s, -0.46, 0.85], color: HEAVY_GRAY })),
-	{ size: [0.54, 0.42, 1.7], pos: [0, -0.52, -0.5], color: HEAVY_GRAY },
 	{ size: [2.8, 0.12, 0.85], pos: [0, 0.16, -2.5], color: HEAVY_GRAY },
 	{ size: [0.13, 1.2, 0.98], pos: [0, 0.78, -2.5], rot: [-8 * DEG, 0, 0], color: HEAVY_GRAY },
 	{ size: [0.25, 2.1, 0.08], pos: [0, 0, 2.82], color: BLACK, prop: true },
@@ -467,8 +481,8 @@ const OLIVE_DARK = [74, 84, 54]
 const BOMBER_PARTS = [
 	{ size: [0.74, 0.82, 5.5], pos: [0, 0.02, -0.2], rot: [1.5 * DEG, 0, 0], color: OLIVE },
 	{ size: [0.54, 0.5, 2.3], pos: [0, 0.62, 0.1], color: GLASS, glow: true },
-	...both((s) => bar([0.2 * s, -0.12, 0.7], [1.5 * s, -0.56, 0.7], 1.55, 0.17, OLIVE)),
-	...both((s) => bar([1.38 * s, -0.56, 0.68], [3.75 * s, 0.1, 0.6], 1.4, 0.14, OLIVE_DARK)),
+	{ size: [3, 0.2, 1.5], pos: [0, -0.48, 0.7], color: OLIVE },
+	...both((s) => bar([1.38 * s, -0.5, 0.68], [3.75 * s, 0.1, 0.6], 1.4, 0.14, OLIVE_DARK)),
 	{ size: [2.9, 0.12, 0.85], pos: [0, 0.22, -2.5], color: OLIVE_DARK },
 	{ size: [0.13, 1.05, 0.95], pos: [0, 0.82, -2.5], color: OLIVE },
 	{ size: [0.22, 2.05, 0.08], pos: [0, 0, 2.66], color: BLACK, prop: true },
@@ -487,40 +501,32 @@ const WHITE = [236, 238, 238]
 const bow = (from, to, w, h) => both((s) => bar([from[0] * s, from[1], from[2]], [to[0] * s, to[1], to[2]], w, h, HULL))
 const DESTROYER_PARTS = [
 	{ size: [2.8, 1.9, 11.4], pos: [0, 0, -3.3], color: HULL },
-	...bow([1.05, 0.1, 2], [0.06, 0.4, 9], 0.7, 2),
-	{ size: [1.25, 1.7, 4.4], pos: [0, 0.06, 4.4], color: HULL_DARK },
-	{ size: [1.8, 1.1, 2.6], pos: [0, 1.5, 0.9], color: HOUSE },
-	{ size: [1.35, 0.85, 1.3], pos: [0, 2.45, 1.25], color: HOUSE },
-	{ size: [0.72, 1.7, 1.15], pos: [0, 1.75, -1.7], rot: [-8 * DEG, 0, 0], color: HULL_DARK },
-	{ size: [0.11, 2.2, 0.11], pos: [0, 3.5, 0.6], color: BARREL },
-	{ size: [1.25, 0.36, 2.3], pos: [0, 1.25, -3.8], color: BARREL },
-	{ size: [1.3, 0.75, 1.3], pos: [0, 1.3, -5.9], color: HOUSE },
-	{ size: [1, 0.72, 1.25], pos: [0, 0.36, 0], color: TURRET, turret: 0 },
-	{ size: [0.17, 0.17, 2.1], pos: [0, 0, 1], color: BARREL, turret: 0, gun: true },
-	{ size: [1, 0.72, 1.25], pos: [0, 0.36, 0], color: TURRET, turret: 1 },
-	{ size: [0.17, 0.17, 2.1], pos: [0, 0, 1], color: BARREL, turret: 1, gun: true },
+	...bow([0.82, 0.1, 2], [0.06, 0.4, 9], 1.16, 2),
+	{ size: [1.8, 1.15, 4.4], pos: [0, 1.48, 1.7], color: HOUSE },
+	{ size: [1.35, 1, 1.5], pos: [0, 2.5, 1.35], color: HOUSE },
+	{ size: [0.72, 1.9, 1.15], pos: [0, 1.75, -1.7], rot: [-8 * DEG, 0, 0], color: HULL_DARK },
+	{ size: [1.25, 0.36, 2.3], pos: [0, 1.15, -4.3], color: BARREL },
+	...[0, 1].reduce((list, n) => list.concat([
+		{ size: [1, 0.72, 1.25], pos: [0, 0.36, 0], color: TURRET, turret: n },
+		{ size: [0.17, 0.17, 2.1], pos: [0, 0, 1], color: BARREL, turret: n, gun: true },
+	]), []),
 ]
 const CRUISER_PARTS = [
 	{ size: [3.6, 2.2, 15], pos: [0, 0.1, -4.4], color: HULL },
-	...bow([1.35, 0.22, 2.6], [0.07, 0.62, 12], 0.9, 2.3),
-	{ size: [1.6, 2, 6.4], pos: [0, 0.16, 5.8], color: HULL_DARK },
-	{ size: [2.5, 1.3, 4.4], pos: [0, 1.85, 1.1], color: HOUSE },
-	{ size: [1.7, 1.9, 1.7], pos: [0, 3.4, 1.8], color: HOUSE },
-	{ size: [0.95, 2.1, 1.35], pos: [0, 2.3, -2.1], rot: [-7 * DEG, 0, 0], color: HULL_DARK },
-	{ size: [0.95, 2.1, 1.35], pos: [0, 2.3, -4.3], rot: [-7 * DEG, 0, 0], color: HULL_DARK },
-	{ size: [0.12, 2.4, 0.12], pos: [0, 5.4, 1.4], color: BARREL },
+	...bow([1.07, 0.22, 2.6], [0.07, 0.62, 12], 1.46, 2.3),
+	{ size: [2.5, 1.35, 6.2], pos: [0, 1.82, 2], color: HOUSE },
+	{ size: [1.7, 2, 1.8], pos: [0, 3.45, 2], color: HOUSE },
+	...[-2.1, -4.3].map((z) => ({ size: [0.95, 2.1, 1.35], pos: [0, 2.15, z], rot: [-7 * DEG, 0, 0], color: HULL_DARK })),
 	...[0, 1].reduce((list, n) => list.concat([
 		{ size: [1.6, 0.84, 1.8], pos: [0, 0.42, 0], color: TURRET, turret: n },
 		...both((s) => ({ size: [0.19, 0.19, 2.7], pos: [0.38 * s, 0, 1.3], color: BARREL, turret: n, gun: true })),
 	]), []),
-	{ size: [1.2, 1.1, 1.2], pos: [0, 0.55, 0], color: HOUSE, turret: 2 },
-	{ size: [0.5, 0.15, 1.7], pos: [0, 0, 0.8], color: BARREL, turret: 2, gun: true },
+	{ size: [0.8, 0.5, 2], pos: [0, 0, 0.6], color: BARREL, turret: 2, gun: true },
 ]
 const BATTLESHIP_PARTS = [
-	{ size: [4.3, 2.7, 29.5], pos: [0, 0.15, -1.75], color: HULL },
-	{ size: [6.3, 2.5, 20], pos: [0, 0.15, -3], color: HULL },
-	{ size: [3.04, 2.8, 3.04], pos: [0, 0.2, 13], rot: [0, 45 * DEG, 0], color: HULL },
-	{ size: [3.6, 1.8, 8], pos: [0, 2.2, -2], color: HOUSE },
+	{ size: [5.6, 2.7, 27], pos: [0, 0.15, -2.5], color: HULL },
+	{ size: [3.96, 2.68, 3.96], pos: [0, 0.15, 11], rot: [0, 45 * DEG, 0], color: HULL },
+	{ size: [3.6, 1.8, 8.4], pos: [0, 2.2, -1.8], color: HOUSE },
 	{ size: [2, 5.4, 2.1], pos: [0, 5.3, 0.5], color: HOUSE },
 	{ size: [1.5, 3, 2], pos: [0, 4.1, -3.3], rot: [-12 * DEG, 0, 0], color: BARREL },
 	...[0, 1, 2].reduce((list, n) => list.concat([
@@ -528,19 +534,16 @@ const BATTLESHIP_PARTS = [
 		...[-0.75, 0, 0.75].map((x) => ({ size: [0.32, 0.32, 4], pos: [x, 0, 1.9], color: BARREL, turret: n, gun: true })),
 	]), []),
 ]
+const DECK_LANE = -1.35 // 発艦する機体が走る線。翼が右の艦橋に当たらないよう、左へ寄せる
 const CARRIER_PARTS = [
 	{ size: [5.4, 4.3, 33], pos: [0, 1, -1.5], color: HULL },
 	{ size: [3.8, 4.28, 3.8], pos: [0, 1, 15], rot: [0, 45 * DEG, 0], color: HULL },
 	{ size: [9, 0.35, 40], pos: [0, 3.3, 0], color: DECK_WOOD },
-	{ size: [0.28, 0.06, 37], pos: [-0.6, 3.48, 0], color: WHITE },
-	...[-4.1, 2.9].map((x) => ({ size: [0.16, 0.06, 39], pos: [x, 3.48, 0], color: WHITE })),
+	{ size: [0.3, 0.06, 38], pos: [DECK_LANE, 3.48, 0], color: WHITE },
 	{ size: [1.5, 2, 5], pos: [3.75, 4.45, 3], color: HOUSE },
 	{ size: [1.25, 1.5, 2.2], pos: [3.75, 6.1, 3.9], color: HOUSE },
 	{ size: [1.1, 2, 1.7], pos: [3.95, 6, 1.5], rot: [0, 0, -12 * DEG], color: BARREL },
-	...[0, 1, 2].reduce((list, n) => list.concat([
-		{ size: [1.2, 0.7, 1.2], pos: [0, 0.3, 0], color: TURRET, turret: n },
-		{ size: [0.55, 0.17, 1.8], pos: [0, 0, 0.85], color: BARREL, turret: n, gun: true },
-	]), []),
+	...[0, 1, 2].map((n) => ({ size: [0.9, 0.5, 2.2], pos: [0, 0, 0.5], color: BARREL, turret: n, gun: true })),
 ]
 
 // --- 種類ごとの設定 ---
@@ -548,6 +551,7 @@ const CARRIER_PARTS = [
 // turrets … at 砲塔の位置、home 正面の向き、arc そこから回れる角度、gunAt 砲身の付け根、muzzles 砲口
 const PLANE_SCALE = 1.15
 const PLANE_HIT = [{ at: [0, 0.1, -0.2], half: [0.6, 0.65, 2.9] }, { at: [0, -0.15, 0.7], half: [3.4, 0.35, 0.8] }]
+const TAIL_DOWN = 0.1 // 地上で止まっているとき、尾部を下げて機首を上げる角度
 const FEET_GAP = 0.15 // 地上にいるときの、足元と地面のすき間
 const NECK = 1.57 // 足元から首までの高さ
 const plane = (key, name, parts, bombAt) => ({
@@ -574,27 +578,28 @@ const TYPES = {
 	], [
 		turret("main", [0, 1.15, 6.4], 0, 2.5, [0, 0.45, 0.7], [[0.38, 0, 2.7], [-0.38, 0, 2.7]]),
 		turret("main", [0, 1.2, -9.4], BACK, 2.5, [0, 0.45, 0.7], [[0.38, 0, 2.7], [-0.38, 0, 2.7]]),
-		turret("aa", [0, 1.2, -6.5], 0, 4, [0, 1.2, 0.1], [[0.2, 0, 1.7], [-0.2, 0, 1.7]]),
+		turret("aa", [0, 1.2, -6.5], 0, 4, [0, 0.5, 0.1], [[0.2, 0, 1.7], [-0.2, 0, 1.7]]),
 	], { beam: 1.8, half: 12, funnels: [[0, 3.4, -2.3], [0, 3.4, -4.5]] }),
 	battleship: ship("battleship", "戦艦", BATTLESHIP_PARTS, [0, 9.7, 0.5], [
-		{ at: [0, 0.1, -1], half: [3.1, 1.5, 15.5] }, { at: [0, 4.2, -1.4], half: [1.7, 2.8, 3.8] },
+		{ at: [0, 0.1, -1], half: [2.8, 1.5, 15] }, { at: [0, 4.2, -1.4], half: [1.7, 2.8, 3.8] },
 	], [
-		turret("main", [0, 1.5, 9.6], 0, 2.5, [0, 0.6, 1.1], [[0, 0, 4], [0.75, 0, 4], [-0.75, 0, 4]]),
-		turret("main", [0, 2.35, 5.3], 0, 2.4, [0, 0.55, 1.1], [[0, 0, 4], [0.75, 0, 4], [-0.75, 0, 4]]),
+		turret("main", [0, 1.5, 9], 0, 2.5, [0, 0.6, 1.1], [[0, 0, 4], [0.75, 0, 4], [-0.75, 0, 4]]),
+		turret("main", [0, 2.35, 4.9], 0, 2.4, [0, 0.55, 1.1], [[0, 0, 4], [0.75, 0, 4], [-0.75, 0, 4]]),
 		turret("main", [0, 1.5, -9.4], BACK, 2.5, [0, 0.6, 1.1], [[0, 0, 4], [0.75, 0, 4], [-0.75, 0, 4]]),
-	], { beam: 3.1, half: 15.5, funnels: [[0, 5.7, -3.7]], aaAt: [[1.9, 3.4, -1], [-1.9, 3.4, -1]] }),
+	], { beam: 2.8, half: 14.5, funnels: [[0, 5.7, -3.7]], aaAt: [[1.9, 3.4, -1], [-1.9, 3.4, -1]] }),
 	carrier: ship("carrier", "航空母艦", CARRIER_PARTS, [3.75, 8.4, 3.9], [
 		{ at: [0, 1.15, -0.5], half: [3, 2.3, 18.5] }, { at: [0, 3.3, 0], half: [4.5, 0.18, 20], deck: true }, { at: [3.85, 5.2, 2.8], half: [0.9, 1.9, 2.8] },
 	], [
 		turret("aa", [-4.7, 2.7, 10.5], 0, 4, [0, 0.72, 0], [[0.2, 0, 1.8], [-0.2, 0, 1.8]]),
 		turret("aa", [-4.7, 2.7, -10.5], 0, 4, [0, 0.72, 0], [[0.2, 0, 1.8], [-0.2, 0, 1.8]]),
 		turret("aa", [4.7, 2.7, -11.5], 0, 4, [0, 0.72, 0], [[0.2, 0, 1.8], [-0.2, 0, 1.8]]),
-	], { beam: 3, half: 19, funnels: [[4.2, 7, 1.5]], deckY: 3.48, launchAt: [-0.6, 3.48, 4] }),
+	], { beam: 3, half: 19, funnels: [[4.2, 7, 1.5]], deckY: 3.48, launchAt: [DECK_LANE, 3.48, -13] }),
 }
 const PLANE_LIST = ["fighter_light", "fighter_heavy", "bomber"]
 const SHIP_LIST = ["destroyer", "cruiser", "battleship", "carrier"]
 for (const key of Object.keys(TYPES)) {
 	const type = TYPES[key]
+	type.extras = type.parts.map((p, i) => (p.gearUp || p.payload ? i : -1)).filter((i) => i >= 0) // 出したり消したりする部品
 	type.mats = type.parts.map((p) => (p.rot ? eulerToMat(p.rot[0], p.rot[1], p.rot[2]) : null))
 	type.reach = Math.max(...type.hit.map((b) => len([Math.abs(b.at[0]) + b.half[0], 0, Math.abs(b.at[2]) + b.half[2]]))) * type.scale
 	if (type.ship) { // 船体のふちに、2ブロックほどの間隔で並べた点。陸や桟橋との当たりを調べる
@@ -632,7 +637,37 @@ const muzzleOf = (v, n, index) => {
 	const base = add(add(v.drawn, matVec(v.mat, def.at)), matVec(mats.turn, def.gunAt))
 	return add(base, matVec(mats.aim, def.muzzles[index % def.muzzles.length]))
 }
+const openPart = (v, id) => { // 空いていれば右クリックで乗れて、だれからでも攻撃できるようにする。自分の機体には照準が吸われない
+	api.setTargetedPlayerSettingForEveryone(id, "canAttack", true, true)
+	api.setTargetedPlayerSettingForEveryone(id, "interactable", v.rider === null, true)
+	if (v.rider === null) {
+		api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", v.type.name + "に乗る", true)
+	} else {
+		api.setOtherEntitySettings(v.rider.pid, id, { canAttack: false, interactable: false })
+	}
+}
+// しまった車輪と、落とし終えた爆弾はメッシュごと消し、また使うときに作る
+const syncParts = (v) => {
+	for (const i of v.type.extras) {
+		const p = v.type.parts[i]
+		const show = p.gearUp ? v.gear > 0.05 : v.ammo.bomb.left > 0
+		if (!show && v.parts[i] !== null) {
+			deleteEntity(v.parts[i])
+			v.parts[i] = null
+		} else if (show && v.parts[i] === null && tickCount >= v.partRetry) {
+			const id = liveIds.size < CFG.maxMeshes ? safe(() => createBox(scale(p.size, v.type.scale), p.color, p.glow), null) : null
+			v.parts[i] = id
+			if (id === null) {
+				v.partRetry = tickCount + 20
+			} else {
+				partOwner.set(id, v)
+				safe(() => openPart(v, id))
+			}
+		}
+	}
+}
 const placeVehicle = (v) => {
+	syncParts(v)
 	const { parts, mats } = v.type
 	const k = v.type.scale
 	const turrets = v.turrets.map((t, n) => turretMats(v, n))
@@ -658,9 +693,6 @@ const placeVehicle = (v) => {
 			if (p.gearUp && v.gear < 1) {
 				pos = add(p.gearUp, sub(p.pos, p.gearUp), v.gear)
 			}
-			if (p.payload && v.ammo.bomb.left < 1) {
-				pos = [0, 0, 0] // 落とし終えたら、胴体の中に隠す
-			}
 			at = add(v.drawn, matVec(v.mat, scale(pos, k)))
 			mat = p.prop ? matMul(v.mat, spin) : v.mat
 		}
@@ -680,10 +712,10 @@ const createVehicle = (key, pos, yaw, owner, now) => {
 	const type = TYPES[key]
 	const v = {
 		type, owner, n: ++serial, hp: type.cfg.hp, state: type.ship ? "sea" : "ground", rider: null, parts: [], eulers: type.parts.map(() => [0, 0, 0]), audio: null,
-		center: pos.slice(), drawn: pos.slice(), yaw, pitch: 0, roll: 0, speed: 0, vel: [0, 0, 0], spin: 0, gear: 1,
+		center: pos.slice(), drawn: pos.slice(), yaw, pitch: type.plane ? TAIL_DOWN : 0, roll: 0, speed: 0, vel: [0, 0, 0], spin: 0, gear: 1,
 		turrets: (type.turrets || []).map((t) => ({ yaw: t.home, pitch: 0, recoil: 0, onTarget: false })),
 		ammo: {}, barrel: 0, idleSince: now, deck: null, home: null, errors: 0, safeUntil: now + 1000,
-		flareReadyAt: 0, flareUntil: 0, yawRate: 0, throttle: 0, side: 0, climb: 0, gap: 0, blocked: 0, graceUntil: 0, takeoffUntil: 0, recoverUntil: 0, catapultUntil: 0, noticeAt: 0, moving: true,
+		flareReadyAt: 0, flareUntil: 0, yawRate: 0, throttle: 0, power: 0, run: null, dipUntil: 0, arriveUntil: 0, partRetry: 0, side: 0, climb: 0, gap: 0, blocked: 0, graceUntil: 0, takeoffUntil: 0, recoverUntil: 0, catapultUntil: 0, noticeAt: 0, moving: true,
 	}
 	for (const w of WEAPON_KEYS) {
 		if (type.cfg[w]) {
@@ -708,21 +740,11 @@ const createVehicle = (key, pos, yaw, owner, now) => {
 	refreshInteraction(v)
 	return v
 }
-// 空いていれば右クリックで乗れて、だれからでも攻撃できるようにする。自分の機体には照準が吸われない
 const refreshInteraction = (v) => {
 	for (const id of v.parts) {
-		safe(() => {
-			if (id === null) {
-				return
-			}
-			api.setTargetedPlayerSettingForEveryone(id, "canAttack", true, true)
-			api.setTargetedPlayerSettingForEveryone(id, "interactable", v.rider === null, true)
-			if (v.rider === null) {
-				api.setTargetedPlayerSettingForEveryone(id, "interactionPrompt", v.type.name + "に乗る", true)
-			} else {
-				api.setOtherEntitySettings(v.rider.pid, id, { canAttack: false, interactable: false })
-			}
-		})
+		if (id !== null) {
+			safe(() => openPart(v, id))
+		}
 	}
 }
 const removeVehicle = (v, how) => {
@@ -755,7 +777,7 @@ const countOf = (isPlane) => [...vehicles].filter((v) => !!v.type.plane === isPl
 const nearMeshes = (pos) => {
 	let count = 0
 	for (const v of vehicles) {
-		count += len(sub(v.center, pos)) < CFG.nearbyRange ? v.parts.length : 0
+		count += len(sub(v.center, pos)) < CFG.nearbyRange ? v.type.parts.length : 0 // しまってある部品の分も空けておく
 	}
 	for (const shot of shots) {
 		count += shot.id !== null && len(sub(shot.pos, pos)) < CFG.nearbyRange ? 1 : 0
@@ -941,6 +963,8 @@ const buttonsFor = (v, mobile) => {
 			button("left", "arrow-left", "左へ"), button("right", "arrow-right", "右へ"), button("up", "arrow-up-from-line", "上昇"),
 			button("down", "caret-down", "下降・着陸"), button("gun", "Ammo", "機銃"), button("flare", "Radiant Spark", "フレア"),
 		)
+	} else {
+		list.push(button("left", "arrow-left", "左へ舵"), button("right", "arrow-right", "右へ舵"))
 	}
 	if (mobile) { // スマホは右クリックと左クリックを区別できないので、ボタンで撃つ
 		list.push({ id: "ww2_first", icon: "bomb", keycode: "Digit8", description: isPlane ? "爆弾" : "主砲" })
@@ -1005,6 +1029,7 @@ const boardVehicle = (pid, v, now) => {
 	const old = saveOptions(pid, OPTION_KEYS)
 	const m = {
 		pid, v, old, mobile, keys: new Set(), link: newLink(), hud: "", warned: false, warnAt: 0, flyAt: now + 800, exitAskedAt: 0, lock: null,
+		holdCourse: false, holdUntil: 0, // 軍艦の針路を保つか
 		leftUntil: 0, leftOnce: 0, altUntil: 0, // この時刻まで、左クリック・右クリックの武器を撃つ
 	}
 	v.rider = m
@@ -1016,7 +1041,7 @@ const boardVehicle = (pid, v, now) => {
 	api.setPosition(pid, feet[0], feet[1], feet[2])
 	api.setVelocity(pid, 0, 0, 0)
 	if (type.plane) {
-		Object.assign(v, { neck: [feet[0], feet[1] + NECK, feet[2]], lastSeen: [feet[0], feet[1] + NECK, feet[2]], flow: 1, throttle: 0, speed: 0, side: 0, climb: 0, graceUntil: now + 1500, blocked: 0 })
+		Object.assign(v, { neck: [feet[0], feet[1] + NECK, feet[2]], lastSeen: [feet[0], feet[1] + NECK, feet[2]], flow: 1, arriveUntil: now + 1000, throttle: 0, power: 0, run: null, speed: 0, side: 0, climb: 0, graceUntil: now + 1500, blocked: 0 })
 	}
 	safe(() => api.setCameraDirection(pid, norm(dirOf(v.yaw, type.plane ? 0.08 : -0.06), v.forward)))
 	const { zoom, lift } = type.camera
@@ -1051,9 +1076,9 @@ const boardVehicle = (pid, v, now) => {
 	} else {
 		const first = type.cfg.main ? "主砲" : "対空砲"
 		const second = type.cfg.torpedo ? "魚雷" : "対空砲"
-		say(pid, "見ている方向へ曲がります。" + keyName("forward") + " 前進   " + keyName("back") + " 減速・後進   " + (mobile ? "画面のボタンで " + first + "・" + second : "左クリック " + first + "   右クリック " + second) + "   降りる !exit か " + keyName("exit"))
+		say(pid, keyName("forward") + " 前進   " + keyName("back") + " 減速・後進   " + keyName("left") + "/" + keyName("right") + " 舵（使わなければ見ている方向へ曲がる）   " + (mobile ? "画面のボタンで " + first + "・" + second : "左クリック " + first + "   右クリック " + second) + "   降りる !exit か " + keyName("exit"))
 		if (type.deckY) {
-			say(pid, "!launch 1 軽戦闘機   !launch 2 重戦闘機   !launch 3 急降下爆撃機   を打つと、甲板から発艦します")
+			say(pid, "!launch 1 軽戦闘機   !launch 2 重戦闘機   !launch 3 急降下爆撃機   を打つと、甲板を滑走して発艦します")
 		}
 	}
 }
@@ -1236,10 +1261,16 @@ const carryOf = (host, pos) => {
 	return [host.vel[0] + host.yawRate * r[2], 0, host.vel[2] - host.yawRate * r[0]]
 }
 const liftOff = (v, now) => {
-	Object.assign(v, { state: "air", deck: null, throttle: v.type.cfg.cruise, takeoffUntil: now + 900, graceUntil: now + 2000, blocked: 0 })
+	Object.assign(v, { state: "air", deck: null, run: null, throttle: v.type.cfg.cruise, takeoffUntil: now + 900, graceUntil: now + 2000, blocked: 0 })
+}
+// 甲板の端から飛び出す。船の速さも乗せ、少し沈んでから昇る
+const leaveDeck = (v, now) => {
+	v.speed += v.deck ? Math.max(0, dot(v.deck.ship.vel, dirOf(v.yaw, 0))) : 0
+	liftOff(v, now)
+	Object.assign(v, { dipUntil: now + 450, catapultUntil: now + 1500, takeoffUntil: now + 1900, graceUntil: now + 3000 })
 }
 const touchDown = (v, host) => {
-	Object.assign(v, { state: "ground", throttle: 0, climb: 0, side: 0 })
+	Object.assign(v, { state: "ground", throttle: 0, run: null, climb: 0, side: 0 })
 	v.deck = host ? { ship: host, at: [0, 0, 0], yaw: 0 } : null
 	sound("carDoorClose", 0.6, 0.7, v.drawn, 40)
 	puff(add(v.drawn, [0, -1, 0]), 0.8, 8, SMOKE, [0.3, 0.7], [0.3, 0.6], 0.5)
@@ -1293,10 +1324,16 @@ const keepSafe = (v, at, want, down, now) => {
 // 操縦している人の位置を読み、遅れを補った「いまの位置」at を出す
 const trackPilot = (v, m, dt) => {
 	const feet = api.getPosition(m.pid)
-	const seen = [feet[0], feet[1] + NECK, feet[2]]
-	measureLink(m.link, seen)
+	let seen = [feet[0], feet[1] + NECK, feet[2]]
+	const arriving = api.now() < v.arriveUntil && len(sub(seen, v.neck)) > 2.5 // 乗り移った直後は、まだ前にいた場所が届く
+	if (arriving) {
+		seen = v.neck
+	} else {
+		v.arriveUntil = 0
+		measureLink(m.link, seen)
+	}
 	const { pending, expected } = unseen(m.link)
-	const moved = scale(sub(seen, v.lastSeen), 1 / dt)
+	const moved = arriving ? expected : scale(sub(seen, v.lastSeen), 1 / dt)
 	v.lastSeen = seen
 	const speed = len(expected)
 	// 壁などで止められている間は、指令どおりに進んでいないので先読みを弱める
@@ -1309,52 +1346,112 @@ const trackPilot = (v, m, dt) => {
 	return { seen, moved, expected, flow, at: add(v.neck, pending, flow) }
 }
 
+// エンジンの回転。goal（0〜1）へ、少し遅れて付いていく
+const spool = (v, goal, dt) => {
+	v.power = toward(v.power, goal, dt / CFG.engineSec)
+}
 // 地上と甲板の上。W で滑走し、離陸できる速さになると浮く
 const steerGround = (v, m, view, now, dt) => {
 	const { cfg } = v.type
-	const go = m.keys.has("forward") && !m.keys.has("back")
-	v.speed = toward(v.speed, go ? cfg.boost * 0.7 : 0, (go ? cfg.accel * 0.9 : 15) * dt)
 	const host = v.deck && v.deck.ship
+	if (v.run) {
+		return runDeck(v, m, host, now, dt)
+	}
+	const go = m.keys.has("forward") && !m.keys.has("back")
+	spool(v, go ? 1 : 0.15, dt)
+	if (go) {
+		const drag = (v.speed / cfg.boost) * (v.speed / cfg.boost)
+		v.speed += cfg.accel * (host ? 1.4 : 1) * Math.max(0, v.power - drag) * dt
+	} else {
+		v.speed = toward(v.speed, 0, 12 * dt)
+	}
 	const carried = host ? host.yawRate * dt : 0
 	const gap = Math.sqrt(view[0] * view[0] + view[2] * view[2]) > 0.1 ? angleGap(yawOf(view), v.yaw) : 0
 	v.yaw += carried + clamp(gap * 0.25, -1.6 * dt, 1.6 * dt)
-	v.pitch = 0
+	v.pitch += (TAIL_DOWN * clamp(1 - v.speed / (cfg.takeoff * 0.6), 0, 1) - v.pitch) * 0.15 // 速くなると尾部が持ち上がる
 	v.roll *= 0.7
 	const want = scale(dirOf(v.yaw, 0), v.speed)
-	if ((go && v.speed >= CFG.takeoffSpeed) || m.keys.has("up")) {
+	const carry = host ? carryOf(host, v.center) : [0, 0, 0]
+	if ((go && v.speed >= cfg.takeoff) || m.keys.has("up")) {
 		liftOff(v, now)
 		sound("carDriveLoop", 0.5, 2, v.drawn, 60)
 	}
-	return host ? add(want, carryOf(host, v.center)) : want
+	return add(want, carry)
+}
+// 空母からの発艦。甲板の後ろでエンジンを全開にし、まっすぐ走って艦首から飛び出す。host が無ければ、ブロックで建てた甲板
+const runDeck = (v, m, host, now, dt) => {
+	const { run } = v
+	v.yaw = nearAngle(host ? host.yaw : run.yaw, v.yaw)
+	const start = host ? add(host.center, matVec(host.flat, host.type.launchAt)) : run.start
+	const local = matTVec(eulerToMat(0, v.yaw, 0), sub(v.center, start)) // 走り始めた所から見た位置
+	v.roll = 0
+	spool(v, 1, dt)
+	if (now < run.at) {
+		v.speed = 0
+		if (m.keys.has("back")) {
+			v.run = null
+			notice(m, "発艦をやめました。" + keyName("forward") + " で滑走できます", now)
+		} else if (tickCount % 3 === 0) { // プロペラの風で流れる煙
+			puff(add(v.drawn, matVec(v.flat, [0, -0.6, -2.5])), 0.5, 3, SMOKE, [0.4, 1], [0.3, 0.8])
+		}
+	} else {
+		if (!run.going) {
+			run.going = true
+			sound("cannonFire2", 0.6, 0.6, v.drawn, 90)
+			safe(() => api.shakePlayerCamera(m.pid, 0.3, 500))
+			puff(add(v.drawn, matVec(v.flat, [0, -0.8, -3])), 0.8, 14, SMOKE, [0.5, 1.4], [0.6, 1.3])
+		}
+		v.speed += run.accel * clamp((now - run.at) / 500, 0.2, 1) * (1 - (v.speed / v.type.cfg.boost) * (v.speed / v.type.cfg.boost)) * dt
+	}
+	v.pitch += (TAIL_DOWN * clamp(1 - v.speed / 8, 0, 1) - v.pitch) * 0.2
+	const ahead = dirOf(v.yaw, 0)
+	const want = add(scale(ahead, v.speed), [ahead[2], 0, -ahead[0]], clamp(-local[0] * 2, -2, 2)) // 線の上からずれない
+	const carry = host ? carryOf(host, v.center) : [0, 0, 0]
+	const atEdge = !run.wall && local[2] > run.length
+	if (atEdge || v.speed > (run.wall ? v.type.cfg.takeoff + 3 : v.type.cfg.boost * 0.85)) { // 長い甲板や、先にブロックがある所では、端まで行かずに浮く
+		if (atEdge) {
+			leaveDeck(v, now)
+		} else {
+			liftOff(v, now)
+		}
+		sound("carDriveLoop", 0.5, 2, v.drawn, 60)
+	}
+	return add(want, carry)
 }
 // 空中。見ている方向へ機首を向けて進む
 const steerAir = (v, m, view, down, now, dt) => {
 	const { cfg } = v.type
 	const catapult = now < v.catapultUntil
-	const goal = catapult ? dirOf(v.yaw, 0.1) : view
+	const goal = catapult ? dirOf(v.yaw, now < v.dipUntil ? 0 : 0.16) : view
 	const angle = Math.acos(clamp(dot(v.forward, goal), -1, 1))
 	const old = v.yaw
-	const dir = turnToward(v.forward, goal, Math.min(cfg.turn * dt, angle * 0.4))
+	const dir = turnToward(v.forward, goal, Math.min(cfg.turn * dt, angle * (catapult ? 0.15 : 0.4)))
 	if (Math.sqrt(dir[0] * dir[0] + dir[2] * dir[2]) > 0.05) {
 		v.yaw = nearAngle(yawOf(dir), v.yaw)
 	}
 	v.pitch = pitchOf(dir)
-	// W は押している間だけ全速。S で止まり切ると、W を押すまでその場に浮く
+	const turning = (angleGap(v.yaw, old) / dt) * Math.cos(v.pitch)
+	// W は押している間だけ全開。S で止まり切ると、W を押すまでその場に浮く
 	const landing = down && v.gap < 6 && !m.keys.has("forward")
-	const slow = m.keys.has("back") || landing
-	const fast = !slow && m.keys.has("forward")
-	const target = catapult ? cfg.cruise : slow ? (landing && !m.keys.has("back") && v.gap > 1 ? 5 : 0) : fast ? cfg.boost : v.throttle
-	v.speed = toward(v.speed, target, clamp(Math.abs(target - v.speed) * 2.2, 2, (target < v.speed ? 1.5 : 1) * (catapult ? 30 : cfg.accel)) * dt)
-	if (fast || catapult) {
-		v.throttle = cfg.cruise
-	} else if (slow) {
+	const slow = !catapult && (m.keys.has("back") || landing)
+	const fast = catapult || (!slow && m.keys.has("forward"))
+	if (slow || (!fast && v.throttle === 0)) {
+		const target = landing && !m.keys.has("back") && v.gap > 1 ? 5 : 0
+		spool(v, 0.35, dt)
+		v.speed = toward(v.speed, target, clamp(Math.abs(target - v.speed) * 2.2, 2, CFG.airBrake) * dt)
 		v.throttle = v.speed < 0.5 ? 0 : cfg.cruise
+	} else { // 推力と空気の抵抗の差で加速する。降下で速くなり、上昇と急旋回で遅くなる
+		const level = (cfg.cruise / cfg.boost) * (cfg.cruise / cfg.boost) // 巡航の速さを保つ回転
+		spool(v, fast ? 1 : clamp(level + (cfg.cruise - v.speed) * 0.06, level * 0.4, 1), dt)
+		const drag = (v.speed / cfg.boost) * (v.speed / cfg.boost)
+		const slope = dir[1] * (dir[1] < 0 ? CFG.divePull : CFG.climbDrag)
+		v.speed = clamp(v.speed + (cfg.accel * (v.power - drag) - slope - Math.abs(turning) * 0.8) * dt, 0, cfg.boost * 1.25)
+		v.throttle = cfg.cruise
 	}
 	const side = (m.keys.has("right") ? 1 : 0) - (m.keys.has("left") ? 1 : 0)
 	const climb = (m.keys.has("up") ? 1 : 0) - (down ? 1 : 0)
 	v.side += (side * cfg.side - v.side) * 0.25
 	v.climb += (climb * cfg.climb - v.climb) * 0.3
-	const turning = (angleGap(v.yaw, old) / dt) * Math.cos(v.pitch)
 	v.roll += (clamp(-turning * 0.5 - (v.side / cfg.side) * 0.45, -1, 1) - v.roll) * 0.3
 	const want = add(scale(dirOf(v.yaw, v.pitch), v.speed), [Math.cos(v.yaw), 0, -Math.sin(v.yaw)], v.side)
 	want[1] += v.climb
@@ -1378,7 +1475,11 @@ const tickPlane = (v, now, dt) => {
 		const speed = want.slice()
 		keepSafe(v, at, speed, true, now)
 		if (v.gap > 1.2) { // 段差や甲板の端から出た
-			liftOff(v, now)
+			if (v.deck || v.run) {
+				leaveDeck(v, now)
+			} else {
+				liftOff(v, now)
+			}
 		} else {
 			want[1] = clamp(-v.gap * 6, -5, 5)
 			if (v.over !== (v.deck && v.deck.ship)) {
@@ -1386,8 +1487,10 @@ const tickPlane = (v, now, dt) => {
 			}
 		}
 	} else {
-		if (now < v.takeoffUntil) {
-			want[1] = Math.max(want[1], now < v.catapultUntil ? 2.5 : 5)
+		if (now < v.dipUntil) {
+			want[1] = -1.6
+		} else if (now < v.takeoffUntil) {
+			want[1] = Math.max(want[1], 3.5)
 		}
 		if (now < v.recoverUntil) {
 			want[1] = Math.max(want[1], cfg.climb)
@@ -1413,7 +1516,7 @@ const tickPlane = (v, now, dt) => {
 		pinToDeck(v)
 	}
 	// プロペラ。1tick に1ラジアン以上回すと、途中の向きが飛んで逆回りに見える
-	v.spin = (v.spin + (v.state === "air" ? 0.95 : 0.45 + v.speed * 0.03)) % TWO_PI
+	v.spin = (v.spin + Math.min(0.95, (v.state === "air" ? 0.6 : 0.2) + v.power * 0.75)) % TWO_PI
 	v.gear = toward(v.gear, v.state === "ground" || (down && v.gap < 12) || v.gap < 2.5 ? 1 : 0, dt * 1.6)
 	placeVehicle(v)
 	checkCrash(v, m, track, now)
@@ -1542,13 +1645,20 @@ const tickShip = (v, now, dt) => {
 	const m = v.rider
 	const go = m ? (m.keys.has("forward") ? 1 : 0) - (m.keys.has("back") ? 1 : 0) : 0
 	const goal = go > 0 ? cfg.speed : go < 0 ? -cfg.reverse : 0
-	v.speed = toward(v.speed, goal, cfg.accel * (go === 0 ? 0.4 : go * v.speed < 0 ? 1.8 : 1) * dt) // 離すと、惰性で少しずつ止まる
+	const oldSpeed = v.speed
+	v.speed = toward(v.speed, goal, cfg.accel * (go === 0 ? 0.3 : go * v.speed < 0 ? 2.2 : 1) * dt) // 離すと、惰性で少しずつ止まる
+	// 舵。A/D が最優先。使ったあとと射撃中は針路を保ち、それ以外は見ている方向へ曲がる
 	let turn = 0
 	const view = m ? norm(api.getPlayerFacingInfo(m.pid).dir, v.forward) : null
-	if (view && Math.sqrt(view[0] * view[0] + view[2] * view[2]) > 0.1) {
-		turn = clamp(angleGap(yawOf(view), v.yaw) * 1.3, -1, 1) * cfg.turn * clamp((Math.abs(v.speed) / cfg.speed) * 1.4, 0.35, 1)
+	const rudder = m ? (m.keys.has("right") ? 1 : 0) - (m.keys.has("left") ? 1 : 0) : 0
+	const grip = cfg.turn * clamp((Math.abs(v.speed) / cfg.speed) * 1.4, 0.5, 1)
+	if (rudder !== 0) {
+		m.holdCourse = true
+		turn = rudder * grip
+	} else if (view && !m.holdCourse && now >= m.holdUntil && Math.sqrt(view[0] * view[0] + view[2] * view[2]) > 0.1) {
+		turn = clamp(angleGap(yawOf(view), v.yaw) * 2, -1, 1) * grip
 	}
-	v.yawRate = toward(v.yawRate, turn, cfg.turn * 1.5 * dt)
+	v.yawRate = toward(v.yawRate, turn, cfg.turn * 2.5 * dt)
 	if (Math.abs(v.yawRate) < 0.002 && turn === 0) {
 		v.yawRate = 0
 	}
@@ -1587,6 +1697,7 @@ const tickShip = (v, now, dt) => {
 	}
 	v.vel = scale(dirOf(v.yaw, 0), v.speed)
 	v.roll = v.type.deckY ? 0 : v.roll + (clamp(v.yawRate * 0.13, -0.07, 0.07) - v.roll) * 0.05 // 曲がるときに外へ少し傾く
+	v.pitch = v.type.deckY ? 0 : v.pitch + (clamp(((v.speed - oldSpeed) / dt) * 0.004, -0.025, 0.025) - v.pitch) * 0.08 // 加速で艦首が上がり、減速で下がる
 	updateMat(v)
 	v.drawn = add(v.center, v.vel, CFG.renderDelayMs / 1000)
 	const aimed = m ? aimTurrets(v, m, dt) : false
@@ -2142,6 +2253,9 @@ const tickWeapons = (v, m, now) => {
 		return
 	}
 	const { cfg } = v.type
+	if (first || second) {
+		m.holdUntil = now + CFG.shipHoldMs
+	}
 	if (first && cfg.main && ready(v, "main", now)) {
 		if (fireMain(v, m, now)) {
 			m.leftOnce = 0
@@ -2179,14 +2293,14 @@ const hudRows = (v, m, now) => {
 	]
 	const key = (mouse, mobile) => (m.mobile ? mobile : mouse)
 	if (type.plane) {
-		const mode = v.state === "ground" ? (v.deck ? "甲板" : "地上") : v.speed < 1 ? "ホバリング" : v.speed > cfg.cruise + 2 ? "全速" : "飛行中"
+		const mode = v.run ? (v.run.going ? "発艦" : "発艦準備") : v.state === "ground" ? (v.speed > 1 ? "滑走" : v.deck ? "甲板" : "地上") : v.speed < 1 ? "ホバリング" : v.speed > cfg.cruise + 2 ? "全速" : "飛行中"
 		rows.push(["速度  " + Math.round(v.speed) + "  " + mode + "   高度  " + (v.gap < 99 ? Math.max(0, Math.round(v.gap)) : Math.round(v.center[1] - waterline())), "#ffffff"])
 		rows.push(["爆弾 [" + key("左クリック", "ボタン") + "]  " + ammoText(v, "bomb", now), ammoColor(v, "bomb")])
 		rows.push(["ミサイル [" + key("右クリック", "ボタン") + "]  " + ammoText(v, "missile", now), ammoColor(v, "missile")])
 		rows.push(["機銃 [" + keyName("gun") + "]  " + ammoText(v, "gun", now), ammoColor(v, "gun")])
 		rows.push(["フレア [" + keyName("flare") + "]  " + (now < v.flareUntil ? "作動中" : now < v.flareReadyAt ? "準備中 " + seconds(v.flareReadyAt, now) : "READY"), now < v.flareReadyAt ? WARN : GOOD])
 		rows.push(m.lock ? ["ロックオン  " + m.lock.name + "  " + Math.round(m.lock.dist) + "m", BAD] : ["ロックオン  なし", "#b8c4cc"])
-		rows.push([v.state === "ground" ? keyName("forward") + " 滑走して離陸   " + keyName("up") + " 真上に離陸" : keyName("forward") + " 全速  " + keyName("back") + " 停止  " + keyName("up") + " 上昇  しゃがみ 下降", "#b8c4cc"])
+		rows.push([v.state === "ground" ? keyName("forward") + " 滑走して離陸（速度 " + cfg.takeoff + "）   " + keyName("up") + " 真上に離陸" : keyName("forward") + " 全速  " + keyName("back") + " 停止  " + keyName("up") + " 上昇  しゃがみ 下降", "#b8c4cc"])
 	} else {
 		rows.push(["速度  " + Math.abs(v.speed).toFixed(1) + (v.speed < -0.1 ? "  後進" : ""), "#ffffff"])
 		if (cfg.main) {
@@ -2201,7 +2315,9 @@ const hudRows = (v, m, now) => {
 		if (type.deckY) {
 			rows.push(["発艦  !launch 1 / 2 / 3", GOOD])
 		}
-		rows.push([keyName("forward") + " 前進  " + keyName("back") + " 後進  視線で旋回", "#b8c4cc"])
+		const held = m.holdCourse || now < m.holdUntil
+		rows.push(["針路  " + (!held ? "視線の方へ曲がる" : m.holdCourse ? "保持（" + keyName("forward") + " を押し直すと視線の方へ）" : "射撃中のため保持"), held ? WARN : GOOD])
+		rows.push([keyName("forward") + " 前進  " + keyName("back") + " 後進  " + keyName("left") + "/" + keyName("right") + " 舵", "#b8c4cc"])
 	}
 	rows.push(["降りる  !exit か " + keyName("exit"), "#b8c4cc"])
 	return rows
@@ -2554,29 +2670,101 @@ const spawn = (pid, type, now) => {
 	saveIds()
 	say(pid, type.name + "を出しました。近くで右クリックするか、!board で乗れます", GOOD)
 }
-// 空母の甲板から、戦闘機に乗り移って発艦する
+// 建築した甲板の、at から yaw の向きへ走れる長さ。先が段差なら wall
+const measureDeck = (at, yaw) => {
+	const ahead = dirOf(yaw, 0)
+	let y = at[1]
+	for (let d = 1; d <= 150; d++) {
+		const p = add(at, ahead, d)
+		const under = surfaceUnder(p[0], y + 1.5, p[2], 3)
+		if (!under || under.y < y - 1.1 || !solidAt(p[0], under.y - 0.5, p[2])) {
+			return { length: d - 1, wall: false }
+		}
+		if (under.y > y + 0.6) {
+			return { length: d - 1, wall: true }
+		}
+		y = under.y
+	}
+	return { length: 150, wall: false }
+}
+// 立っている甲板の場所と、向いている方向。東西南北に近ければ、ぴったり合わせる
+const standingDeck = (pid) => {
+	const p = api.getPosition(pid)
+	const under = surfaceUnder(p[0], p[1] + 0.5, p[2], 3)
+	if (!under || under.ship || !solidAt(p[0], under.y - 0.5, p[2])) {
+		return null
+	}
+	const yaw = yawOf(flatView(pid))
+	const square = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2)
+	return { at: [p[0], under.y, p[2]], yaw: Math.abs(yaw - square) < 15 * DEG ? square : yaw }
+}
+const deckTrouble = (deck) => (deck.length >= CFG.launchMinDeck ? "" : deck.wall
+	? "前方 " + deck.length + " ブロックの所に段差や壁があります。じゃまな物をどけるか、立つ場所を変えてください"
+	: "前方の甲板が " + deck.length + " ブロックしかありません。" + CFG.launchMinDeck + " ブロック以上あけて、後ろの方に立ってください")
+const setDeck = (pid, word) => {
+	if (word === "off") {
+		deckSpot = null
+		safe(() => api.deleteLobbyDbValue(DB_DECK))
+		say(pid, "発艦の場所を取り消しました。!launch は、立っている所から向いている方向へ発艦します", GOOD)
+		return
+	}
+	const spot = riders.has(pid) ? null : standingDeck(pid)
+	if (!spot) {
+		say(pid, "降りて、甲板の後ろの方に立ち、艦首の方を向いて打ってください", WARN)
+		return
+	}
+	const deck = measureDeck(spot.at, spot.yaw)
+	const trouble = deckTrouble(deck)
+	if (trouble) {
+		say(pid, trouble, WARN)
+		return
+	}
+	deckSpot = spot
+	safe(() => api.setLobbyDbValue(DB_DECK, JSON.stringify(spot)))
+	say(pid, "発艦の場所を決めました（前方の甲板 " + deck.length + " ブロック）。!launch 1〜3 で、ここから発艦します", GOOD)
+}
+// 空母の甲板から、戦闘機に乗り移って発艦する。3Dメッシュの空母に乗っていなければ、ブロックで建てた甲板を使う
 const launchFromCarrier = (pid, type, now) => {
 	const m = riders.get(pid)
 	let host = m ? (m.v.type.deckY ? m.v : m.v.deck ? m.v.deck.ship : null) : null
+	if (m && !host) {
+		say(pid, "先に !exit で降りてください", WARN)
+		return
+	}
 	if (!m) {
 		host = [...vehicles].find((v) => v.type.deckY && surfaceDistance(api.getPosition(pid), v) <= CFG.boardRangeShip) || null
 	}
+	let spot = null
+	let deck = null
 	if (!host) {
-		say(pid, "空母に乗っているか、空母のすぐ近くで打ってください", WARN)
-		return
+		if (deckSpot && !api.isBlockInLoadedChunk(...deckSpot.at.map(Math.floor))) {
+			say(pid, "発艦の場所が遠すぎます。空母に近づいてから打ってください", WARN)
+			return
+		}
+		spot = deckSpot || standingDeck(pid)
+		if (!spot) {
+			say(pid, "空母の甲板の後ろの方に立ち、艦首の方を向いて打ってください", WARN)
+			return
+		}
+		deck = measureDeck(spot.at, spot.yaw)
+		const trouble = deckTrouble(deck)
+		if (trouble) {
+			say(pid, trouble, WARN)
+			return
+		}
 	}
 	const why = spawnCheck(pid, type, now)
 	if (why) {
 		say(pid, why, WARN)
 		return
 	}
-	const pos = add(host.drawn, matVec(host.flat, host.type.launchAt))
-	pos[1] += type.parkedY + 0.2
+	const pos = host ? add(host.drawn, matVec(host.flat, host.type.launchAt)) : spot.at.slice()
+	pos[1] += type.parkedY
 	if ([...vehicles].some((v) => v.type.plane && surfaceDistance(pos, v) < 4)) {
 		say(pid, "甲板の発艦する場所に、ほかの機体がいます", WARN)
 		return
 	}
-	const v = createVehicle(type.key, pos, host.yaw, pid, now)
+	const v = createVehicle(type.key, pos, host ? host.yaw : spot.yaw, pid, now)
 	if (!v) {
 		say(pid, "メッシュの数がいっぱいで出せません。!clearvehicles で片付けてください", WARN)
 		return
@@ -2592,12 +2780,17 @@ const launchFromCarrier = (pid, type, now) => {
 		removeVehicle(v)
 		return
 	}
-	liftOff(v, now)
-	v.catapultUntil = now + 1300
-	v.takeoffUntil = now + 1300
-	v.speed = Math.max(4, host.speed + 2)
-	puff(add(pos, dirOf(host.yaw, 0), -3), 0.8, 14, SMOKE, [0.5, 1.4], [0.6, 1.3])
-	sound("cannonFire2", 0.6, 0.6, pos, 90)
+	v.run = { at: now + CFG.launchHoldMs, going: false, start: pos, yaw: v.yaw, accel: CFG.launchAccel, length: 0, wall: false }
+	if (host) {
+		v.deck = { ship: host, at: [0, 0, 0], yaw: 0 }
+		pinToDeck(v)
+		v.run.length = host.type.half - host.type.launchAt[2]
+	} else {
+		const goal = Math.max(type.cfg.takeoff + 4, type.cfg.cruise) // 端までに、この速さに届かせる
+		Object.assign(v.run, { length: deck.length, wall: deck.wall, accel: clamp((goal * goal) / (1.1 * deck.length), CFG.launchAccel, 26) })
+	}
+	sound("carEngineStart", 0.8, 1.5, pos, 80)
+	say(pid, "発艦します。エンジン全開のあと、自動で甲板を走って飛び出します（" + keyName("back") + " で中止）", GOOD)
 }
 // すべて消す
 const clearAll = () => {
@@ -2619,7 +2812,8 @@ const HELP = [
 	"!setupbase 滑走路・桟橋・海を作る   !sealevel <Y> 海面の高さ",
 	"!plane <1|2|3> 1 軽戦闘機  2 重戦闘機  3 急降下爆撃機",
 	"!ship <1|2|3|4> 1 駆逐艦  2 軽巡洋艦  3 戦艦  4 航空母艦",
-	"!board 乗る   !exit 降りる   !launch <1|2|3> 空母から発艦   !clearvehicles すべて消す",
+	"!launch <1|2|3> 空母から発艦   !setdeck 建築した空母の発艦の場所を決める（甲板の後ろで艦首を向いて打つ）",
+	"!board 乗る   !exit 降りる   !clearvehicles すべて消す",
 ]
 const COMMANDS = {
 	"!setupbase": (pid) => {
@@ -2682,6 +2876,7 @@ const COMMANDS = {
 		}
 		launchFromCarrier(pid, type, now)
 	},
+	"!setdeck": (pid, now, word) => setDeck(pid, word),
 	"!clearvehicles": (pid) => {
 		const count = vehicles.size
 		clearAll()
@@ -2689,7 +2884,7 @@ const COMMANDS = {
 	},
 	"!ww2": (pid) => HELP.forEach((line) => say(pid, line)),
 }
-const ADMIN_ONLY = ["!setupbase", "!sealevel", "!clearvehicles"]
+const ADMIN_ONLY = ["!setupbase", "!sealevel", "!setdeck", "!clearvehicles"]
 
 // ============================================================================
 // 17. 毎tick の処理
@@ -2702,6 +2897,7 @@ const boot = () => {
 		CFG.seaLevel = sea
 		seaByHand = true
 	}
+	deckSpot = safe(() => JSON.parse(api.getLobbyDbValue(DB_DECK)), null)
 	for (const pid of api.getPlayerIds()) {
 		restoreLeftRider(pid)
 	}
@@ -2861,6 +3057,9 @@ onPlayerPressedButton = guard((playerId, buttonId) => {
 	}
 	const now = api.now()
 	m.keys.add(name)
+	if (name === "forward") {
+		m.holdCourse = false // 軍艦は、また視線の方へ曲がる
+	}
 	if (name === "flare" && m.v.type.plane) {
 		useFlare(m.v, m, now)
 	} else if (name === "first") {

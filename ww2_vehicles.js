@@ -114,6 +114,7 @@ const CFG = {
 	shipHoldMs: 2500, // 軍艦で撃ったあと、視線の方へ曲がらずに針路を保つ時間
 
 	// --- 表示とカメラ ---
+	sideInfo: true, // 画面の右側に、HP・速度・残弾を出す。false なら出さない
 	helpSec: 20, // 乗ってからこの秒数だけ、右側に操作の説明も出す
 	camera: { // zoom 後ろへ離れる距離、lift 上げる高さ
 		plane: { zoom: 13, lift: 3 }, destroyer: { zoom: 26, lift: 5 }, cruiser: { zoom: 31, lift: 6 }, battleship: { zoom: 38, lift: 7 }, carrier: { zoom: 40, lift: 8 },
@@ -2385,6 +2386,9 @@ const updateHud = (v, m, now) => {
 	if (v.type.plane) {
 		m.lock = v.state === "air" ? findLock(v, m.pid, norm(api.getPlayerFacingInfo(m.pid).dir, v.forward), now) : null
 	}
+	if (!CFG.sideInfo) {
+		return
+	}
 	const rows = hudRows(v, m, now)
 	const text = JSON.stringify(rows)
 	if (text !== m.hud) {
@@ -2398,7 +2402,6 @@ const warnMissile = (m, now) => {
 	if (!m.warned) {
 		m.warned = true
 		safe(() => api.setClientOption(m.pid, "middleTextLower", [{ str: warningText(m.v), style: { color: "#ff4a3d" } }]))
-		safe(() => api.sendFlyingMiddleMessage(m.pid, [{ str: warningText(m.v), style: { color: "#ff4a3d" } }], 100, 1500)) // 流れるのは、追われ始めの1回だけ
 	}
 	if (now >= m.warnAt) {
 		m.warnAt = now + 600
